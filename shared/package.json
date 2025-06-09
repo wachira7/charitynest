@@ -1,0 +1,11 @@
+{
+  "name": "shared",
+  "packageManager": "yarn@4.9.2",
+  "dependencies": {
+    "zod": "^3.25.56"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "typescript": "^5.8.3"
+  }
+}

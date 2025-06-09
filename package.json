@@ -1,0 +1,29 @@
+{
+  "name": "charitynest",
+  "version": "1.0.0",
+  "description": "Blockchain-based charity donation platform",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend",
+    "mobile",
+    "blockchain",
+    "shared"
+  ],
+  "packageManager": "yarn@4.9.2",
+  "scripts": {
+    "dev:frontend": "yarn workspace frontend dev",
+    "dev:backend": "yarn workspace backend dev",
+    "dev:mobile": "yarn workspace mobile start",
+    "dev:blockchain": "yarn workspace blockchain hardhat node",
+    "build:frontend": "yarn workspace frontend build",
+    "build:backend": "yarn workspace backend build",
+    "build:mobile": "yarn workspace mobile build",
+    "test": "yarn workspaces foreach run test",
+    "install:all": "yarn install",
+    "clean": "yarn workspaces foreach run clean && rm -rf node_modules .yarn/cache"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.0"
+  }
+}
