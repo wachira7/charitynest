@@ -11,6 +11,11 @@
     "shared"
   ],
   "packageManager": "yarn@4.9.2",
+  "resolutions": {
+    "react": "^18.3.0",
+    "@types/react": "^18.3.0",
+    "chai": "^4.2.0"
+  },
   "scripts": {
     "dev:frontend": "yarn workspace frontend dev",
     "dev:backend": "yarn workspace backend dev",
