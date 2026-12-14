@@ -10,9 +10,10 @@
 //! so adding a role or an action fails to compile until every case is decided.
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 /// Platform-wide staff roles. Ordinary users have no platform role (`None`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[sqlx(type_name = "platform_role", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum PlatformRole {
@@ -23,7 +24,7 @@ pub enum PlatformRole {
 }
 
 /// A member's role within one organisation (tenant).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[sqlx(type_name = "tenant_role", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum TenantRole {

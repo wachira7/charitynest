@@ -1,0 +1,47 @@
+//! The OpenAPI description of the API, served as JSON at `/openapi.json` and as
+//! interactive Swagger UI at `/docs`. Request/response schemas are collected
+//! automatically from the handlers listed in `paths(...)`.
+
+use utoipa::{
+    Modify, OpenApi,
+    openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
+};
+
+use crate::routes::{auth, health, orgs};
+
+#[derive(OpenApi)]
+#[openapi(
+    info(title = "CharityNest API", version = "0.1.0"),
+    paths(
+        health::live,
+        health::ready,
+        auth::register,
+        auth::login,
+        auth::logout,
+        auth::me,
+        orgs::create_org,
+        orgs::get_org,
+        orgs::list_members,
+    ),
+    modifiers(&BearerAuth),
+    tags(
+        (name = "health", description = "Liveness and readiness"),
+        (name = "auth", description = "Accounts and sessions"),
+        (name = "organisations", description = "Organisations (tenants) and their members"),
+    )
+)]
+pub struct ApiDoc;
+
+/// Declares the `bearer` scheme used by `security(("bearer" = []))` on handlers,
+/// which adds the "Authorize" button to Swagger UI.
+struct BearerAuth;
+
+impl Modify for BearerAuth {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+    }
+}

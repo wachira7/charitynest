@@ -25,7 +25,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!().run(&db).await?;
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
-    tracing::info!(addr = %config.bind_addr, "CharityNest API listening");
+    tracing::info!(addr = %config.bind_addr, docs = "/docs", "CharityNest API listening");
 
     axum::serve(listener, app(AppState { db }))
         .with_graceful_shutdown(shutdown_signal())

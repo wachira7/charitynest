@@ -13,6 +13,9 @@ src/
   state.rs        AppState (DB pool) shared by handlers
   db.rs           begin_tenant_tx(): tenant-scoped transaction (Row-Level Security)
   roles.rs        PlatformRole, TenantRole and what each role may do
+  auth/           password hashing (argon2), sessions, AuthUser/OrgMember extractors
+  validate.rs     request input validation
+  openapi.rs      OpenAPI document (Swagger UI at /docs)
   routes/         one module per feature, each exposing router()
 migrations/       SQL migrations, applied automatically at startup
 tests/            integration tests (in-memory requests, no open port)
@@ -23,8 +26,12 @@ tests/            integration tests (in-memory requests, no open port)
 ```bash
 docker compose up -d postgres     # from the repo root
 cp .env.example .env
-cargo run                         # http://localhost:8080/health
+cargo run                         # http://localhost:8080/docs  (Swagger UI)
 ```
+
+In Swagger UI: call `POST /auth/register` or `POST /auth/login`, copy the `token`,
+click **Authorize**, paste it, and the protected endpoints work. The same spec is at
+`/openapi.json`; Bruno and Postman can import it as a collection.
 
 ## Checks
 

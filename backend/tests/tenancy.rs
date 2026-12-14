@@ -225,3 +225,68 @@ async fn deleting_a_tenant_removes_its_memberships(pool: PgPool) {
             .unwrap();
     assert_eq!(bob_memberships, 1);
 }
+
+#[sqlx::test]
+async fn tenant_code_cannot_read_password_hashes_or_sessions(pool: PgPool) {
+    let s = seed(&pool).await;
+
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let err = sqlx::query("SELECT password_hash FROM users")
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501", "expected permission denied");
+    drop(tx);
+
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let err = sqlx::query("SELECT * FROM sessions")
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501", "expected permission denied");
+}
+
+#[sqlx::test]
+async fn users_cannot_promote_themselves_to_platform_roles(pool: PgPool) {
+    let s = seed(&pool).await;
+
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let err = sqlx::query("UPDATE users SET platform_role = 'super_admin' WHERE id = $1")
+        .bind(s.alice)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501", "expected permission denied");
+    drop(tx);
+
+    // Changing your own name is still allowed.
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let updated = sqlx::query("UPDATE users SET name = 'Alice W.' WHERE id = $1")
+        .bind(s.alice)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+}
+
+#[sqlx::test]
+async fn orgs_cannot_unsuspend_or_delete_themselves(pool: PgPool) {
+    let s = seed(&pool).await;
+
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let err = sqlx::query("UPDATE tenants SET suspended_at = NULL WHERE id = $1")
+        .bind(s.tenant_a)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501", "expected permission denied");
+    drop(tx);
+
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let err = sqlx::query("DELETE FROM tenants WHERE id = $1")
+        .bind(s.tenant_a)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501", "expected permission denied");
+}
