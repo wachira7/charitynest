@@ -38,8 +38,25 @@ click **Authorize**, paste it, and the protected endpoints work. The same spec i
 ```bash
 cargo fmt
 cargo clippy --all-targets -- -D warnings
-cargo test                        # needs Postgres running (docker compose up -d postgres)
+cargo test                        # everything; needs Postgres (docker compose up -d postgres)
 ```
+
+### Testing one module
+
+Integration tests live in `tests/`, one file per module, with shared helpers in
+`tests/common/mod.rs`:
+
+```bash
+cargo test --test health          # GET /health, /health/ready     (no DB needed)
+cargo test --test docs            # /openapi.json, Swagger UI      (no DB needed)
+cargo test --test auth            # register, login, logout, me
+cargo test --test orgs            # organisations and members
+cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
+cargo test --lib                  # unit tests: roles, validation
+cargo test --test auth login      # only tests in auth whose name contains "login"
+```
+
+A new module gets a new file `tests/<module>.rs` starting with `mod common;`.
 
 ## Multitenancy
 

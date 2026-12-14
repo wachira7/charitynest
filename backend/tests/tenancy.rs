@@ -1,4 +1,6 @@
-//! Row-Level Security and membership rules, tested against a real Postgres.
+//! Tenancy module (database level): Row-Level Security, column privileges and
+//! membership rules, tested directly against Postgres.
+//! Run alone with `cargo test --test tenancy`.
 //!
 //! `#[sqlx::test]` creates a fresh temporary database per test (using DATABASE_URL
 //! from backend/.env), applies all migrations, and drops it afterwards.
