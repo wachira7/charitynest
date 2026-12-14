@@ -1,0 +1,5 @@
+out/
+cache/
+# Local anvil deployments are throwaway; testnet/mainnet broadcasts are kept.
+broadcast/*/31337/
+.env
