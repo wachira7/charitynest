@@ -6,7 +6,7 @@
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header::RETRY_AFTER},
     response::{IntoResponse, Response},
 };
 use serde::Serialize;
@@ -32,6 +32,10 @@ pub enum AppError {
     #[error("{0}")]
     Conflict(String),
 
+    /// Rate limit reached; the client may retry after this many seconds.
+    #[error("too many attempts; try again later")]
+    TooManyRequests { retry_after_secs: u64 },
+
     /// Any database failure. `#[from]` lets `?` convert a `sqlx::Error` automatically.
     #[error("internal server error")]
     Database(#[from] sqlx::Error),
@@ -55,6 +59,7 @@ impl IntoResponse for AppError {
             AppError::Forbidden => StatusCode::FORBIDDEN,
             AppError::NotFound => StatusCode::NOT_FOUND,
             AppError::Conflict(_) => StatusCode::CONFLICT,
+            AppError::TooManyRequests { .. } => StatusCode::TOO_MANY_REQUESTS,
             AppError::Database(e) => {
                 // Log the real cause server-side; never send it to the client.
                 tracing::error!(error = %e, "database error");
@@ -68,7 +73,14 @@ impl IntoResponse for AppError {
         let body = ErrorBody {
             error: self.to_string(),
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        // Tell the client how long to wait (standard `Retry-After` header).
+        if let AppError::TooManyRequests { retry_after_secs } = self {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(retry_after_secs));
+        }
+        response
     }
 }
 

@@ -21,9 +21,9 @@ Postgres is the source of truth for all funds; the blockchain is the audit layer
 ## Quick start
 
 ```bash
-docker compose up -d postgres
+docker compose up -d postgres mailpit
 cd backend && cp .env.example .env && cargo run
-curl localhost:8080/health/ready
+# API docs: http://localhost:8080/docs     Email inbox: http://localhost:8025
 ```
 
 Or everything in containers: `docker compose up --build`.

@@ -46,3 +46,19 @@ pub static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
         .expect("hash dummy password")
         .to_string()
 });
+
+/// Checks a password someone wants to start using (sign-up, reset): the length rule
+/// from `validate::password`, then the breached-password check.
+pub async fn validate_new(
+    pwned: &super::pwned::PwnedPasswords,
+    password: &str,
+) -> Result<(), AppError> {
+    crate::validate::password(password)?;
+    if pwned.is_breached(password).await {
+        return Err(AppError::BadRequest(
+            "this password has appeared in a known data breach; please choose a different one"
+                .into(),
+        ));
+    }
+    Ok(())
+}

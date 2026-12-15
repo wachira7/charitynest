@@ -4,6 +4,7 @@
 pub mod auth;
 pub mod health;
 pub mod orgs;
+pub mod password_reset;
 
 use axum::Router;
 
@@ -13,5 +14,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .merge(health::router())
         .merge(auth::router())
+        .merge(password_reset::router())
         .merge(orgs::router())
 }

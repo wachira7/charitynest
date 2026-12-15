@@ -14,8 +14,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
-    auth::{AuthUser, password, session},
+    auth::{AuthUser, ClientIp, password, session},
     error::{AppError, ErrorBody, is_unique_violation},
+    rate_limit::{
+        self, LOGIN_FAILURES_PER_ACCOUNT_AND_IP, LOGIN_FAILURES_PER_IP, REGISTRATIONS_PER_IP,
+    },
     roles::{PlatformRole, TenantRole},
     routes::orgs::TenantKind,
     state::AppState,
@@ -87,15 +90,18 @@ pub struct MeResponse {
         (status = 201, description = "Account created", body = AuthResponse),
         (status = 400, description = "Invalid input", body = ErrorBody),
         (status = 409, description = "Email already registered", body = ErrorBody),
+        (status = 429, description = "Too many sign-ups from this address", body = ErrorBody),
     )
 )]
 pub async fn register(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     Json(req): Json<RegisterRequest>,
 ) -> Result<(StatusCode, Json<AuthResponse>), AppError> {
+    rate_limit::check(&state.db, &REGISTRATIONS_PER_IP, &ip).await?;
     let name = validate::name(&req.name, "name")?;
     let email = validate::email(&req.email)?;
-    validate::password(&req.password)?;
+    password::validate_new(&state.pwned, &req.password).await?;
     let password_hash = password::hash(req.password).await?;
 
     // One transaction: either the user and their first session both exist, or neither.
@@ -118,6 +124,8 @@ pub async fn register(
     })?;
     let token = session::create(&mut tx, user.id).await?;
     tx.commit().await?;
+    // Only successful sign-ups count; typos in the form don't use up the limit.
+    rate_limit::record(&state.db, &REGISTRATIONS_PER_IP, &ip).await?;
 
     Ok((StatusCode::CREATED, Json(AuthResponse { token, user })))
 }
@@ -136,17 +144,31 @@ struct UserWithHash {
     responses(
         (status = 200, description = "Logged in", body = AuthResponse),
         (status = 401, description = "Wrong email or password", body = ErrorBody),
+        (status = 429, description = "Too many failed attempts; see the Retry-After header", body = ErrorBody),
     )
 )]
 pub async fn login(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<AuthResponse>, AppError> {
+    let email = req.email.trim().to_lowercase();
+    let account_and_ip = format!("{email}|{ip}");
+
+    // Refuse before doing any (slow, CPU-heavy) password hashing.
+    rate_limit::check(
+        &state.db,
+        &LOGIN_FAILURES_PER_ACCOUNT_AND_IP,
+        &account_and_ip,
+    )
+    .await?;
+    rate_limit::check(&state.db, &LOGIN_FAILURES_PER_IP, &ip).await?;
+
     let found: Option<UserWithHash> = sqlx::query_as(
         "SELECT id, email, name, platform_role, password_hash
-         FROM users WHERE lower(email) = lower($1)",
+         FROM users WHERE lower(email) = $1",
     )
-    .bind(req.email.trim())
+    .bind(&email)
     .fetch_optional(&state.db)
     .await?;
 
@@ -158,8 +180,24 @@ pub async fn login(
     let valid = password::verify(req.password, stored_hash).await?;
     let user = match user {
         Some(user) if valid => user,
-        _ => return Err(AppError::Unauthorized),
+        _ => {
+            rate_limit::record(
+                &state.db,
+                &LOGIN_FAILURES_PER_ACCOUNT_AND_IP,
+                &account_and_ip,
+            )
+            .await?;
+            rate_limit::record(&state.db, &LOGIN_FAILURES_PER_IP, &ip).await?;
+            return Err(AppError::Unauthorized);
+        }
     };
+    // A successful login wipes this account's failed attempts from this IP.
+    rate_limit::clear(
+        &state.db,
+        &LOGIN_FAILURES_PER_ACCOUNT_AND_IP,
+        &account_and_ip,
+    )
+    .await?;
 
     let mut conn = state.db.acquire().await?;
     let token = session::create(&mut conn, user.id).await?;

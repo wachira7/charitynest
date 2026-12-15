@@ -1,6 +1,6 @@
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
-use charitynest_api::{app, config::Config, state::AppState};
+use charitynest_api::{app, config::Config, maintenance, state::AppState};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
@@ -24,10 +24,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Applies any pending SQL files in backend/migrations at startup.
     sqlx::migrate!().run(&db).await?;
 
+    // Hourly clean-up of expired sessions, reset links and rate-limit rows.
+    tokio::spawn(maintenance::run_hourly(db.clone()));
+
+    let state = AppState::from_config(db, &config)?;
+    if config.smtp_url.is_none() {
+        tracing::warn!("SMTP_URL not set: emails will be written to the log, not sent");
+    }
+
     let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
     tracing::info!(addr = %config.bind_addr, docs = "/docs", "CharityNest API listening");
 
-    axum::serve(listener, app(AppState { db }))
+    // `with_connect_info` makes each client's IP address available (rate limiting).
+    let service = app(state).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, service)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 

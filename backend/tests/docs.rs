@@ -16,6 +16,8 @@ async fn openapi_document_lists_the_endpoints() {
         "/auth/login",
         "/auth/logout",
         "/auth/me",
+        "/auth/password/forgot",
+        "/auth/password/reset",
         "/orgs",
         "/orgs/{org_id}",
         "/orgs/{org_id}/members",

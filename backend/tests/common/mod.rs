@@ -7,9 +7,12 @@
 
 #![allow(dead_code)]
 
+use std::net::SocketAddr;
+
 use axum::{
     Router,
     body::Body,
+    extract::ConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
 use charitynest_api::{app, state::AppState};
@@ -20,9 +23,18 @@ use tower::ServiceExt; // brings `oneshot` into scope
 
 pub const PASSWORD: &str = "correct horse battery";
 
+/// The IP that test requests come from, unless a test picks another with `send_from`.
+pub const TEST_IP: &str = "203.0.113.10";
+
 /// The app on a real (per-test) database from `#[sqlx::test]`.
 pub fn api(pool: PgPool) -> Router {
-    app(AppState { db: pool })
+    app(AppState::for_tests(pool))
+}
+
+/// Like [`api`], but also returns the state, e.g. to read emails with `state.mailer.sent()`.
+pub fn api_with_state(pool: PgPool) -> (Router, AppState) {
+    let state = AppState::for_tests(pool);
+    (app(state.clone()), state)
 }
 
 /// The app with a pool that never connects: for routes that don't touch Postgres.
@@ -30,7 +42,7 @@ pub fn api_without_db() -> Router {
     let db = PgPoolOptions::new()
         .connect_lazy("postgres://unused:unused@localhost:1/unused")
         .expect("lazy pool");
-    app(AppState { db })
+    app(AppState::for_tests(db))
 }
 
 /// Sends one request in memory and returns the status and JSON body (Null if empty).
@@ -41,7 +53,22 @@ pub async fn send(
     token: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    send_from(app, TEST_IP, method, uri, token, body).await
+}
+
+/// Like [`send`], but as if the client's IP were `ip`.
+pub async fn send_from(
+    app: &Router,
+    ip: &str,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let mut req = Request::builder().method(method).uri(uri);
+    // What `into_make_service_with_connect_info` provides for real connections.
+    let addr: SocketAddr = format!("{ip}:40000").parse().expect("test IP");
+    req = req.extension(ConnectInfo(addr));
     if let Some(token) = token {
         req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
     }
