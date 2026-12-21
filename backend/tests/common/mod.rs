@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, time::Duration};
 
 use axum::{
     Router,
@@ -15,7 +15,7 @@ use axum::{
     extract::ConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
-use charitynest_api::{app, state::AppState};
+use charitynest_api::{app, email::Email, state::AppState};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -167,4 +167,21 @@ pub async fn send_raw(
         content_type,
         String::from_utf8_lossy(&bytes).into_owned(),
     )
+}
+
+/// Emails are sent in the background, so wait (briefly) for the `n`th one.
+pub async fn wait_for_email(state: &AppState, n: usize) -> Email {
+    for _ in 0..100 {
+        if let Some(email) = state.mailer.sent().get(n - 1) {
+            return email.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("email #{n} was never sent");
+}
+
+/// The token from the link in an email body.
+pub fn token_in(body: &str) -> String {
+    let start = body.find("token=").expect("link with token") + "token=".len();
+    body[start..].split_whitespace().next().unwrap().to_string()
 }

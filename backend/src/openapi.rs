@@ -7,7 +7,7 @@ use utoipa::{
     openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
 };
 
-use crate::routes::{auth, health, orgs, password_reset};
+use crate::routes::{auth, health, invitations, orgs, password_reset};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -24,12 +24,18 @@ use crate::routes::{auth, health, orgs, password_reset};
         orgs::create_org,
         orgs::get_org,
         orgs::list_members,
+        invitations::create_invitation,
+        invitations::list_invitations,
+        invitations::cancel_invitation,
+        invitations::preview_invitation,
+        invitations::accept_invitation,
     ),
     modifiers(&BearerAuth),
     tags(
         (name = "health", description = "Liveness and readiness"),
         (name = "auth", description = "Accounts and sessions"),
         (name = "organisations", description = "Organisations (tenants) and their members"),
+        (name = "invitations", description = "Inviting people to join an organisation"),
     )
 )]
 pub struct ApiDoc;

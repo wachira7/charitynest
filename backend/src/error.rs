@@ -30,6 +30,10 @@ pub enum AppError {
     #[error("forbidden")]
     Forbidden,
 
+    /// Also 403, with a reason the user can act on (e.g. "log in as the invited address").
+    #[error("{0}")]
+    ForbiddenBecause(String),
+
     #[error("not found")]
     NotFound,
 
@@ -62,7 +66,7 @@ impl IntoResponse for AppError {
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::InvalidBody { status, .. } => *status,
             AppError::Unauthorized => StatusCode::UNAUTHORIZED,
-            AppError::Forbidden => StatusCode::FORBIDDEN,
+            AppError::Forbidden | AppError::ForbiddenBecause(_) => StatusCode::FORBIDDEN,
             AppError::NotFound => StatusCode::NOT_FOUND,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::TooManyRequests { .. } => StatusCode::TOO_MANY_REQUESTS,
