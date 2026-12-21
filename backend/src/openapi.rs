@@ -7,7 +7,7 @@ use utoipa::{
     openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
 };
 
-use crate::routes::{auth, health, invitations, members, orgs, password_reset};
+use crate::routes::{audit_log, auth, health, invitations, members, orgs, password_reset};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -23,6 +23,10 @@ use crate::routes::{auth, health, invitations, members, orgs, password_reset};
         password_reset::reset_password,
         orgs::create_org,
         orgs::get_org,
+        orgs::update_org,
+        orgs::set_approval_threshold,
+        orgs::list_currencies,
+        audit_log::list_audit_log,
         members::list_members,
         members::change_role,
         members::remove_member,

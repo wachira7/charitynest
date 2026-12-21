@@ -23,10 +23,12 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
+    audit::{self, AuditAction},
     auth::{AuthUser, OrgMember, session},
     email::Email,
     error::{AppError, ErrorBody, is_unique_violation},
@@ -183,6 +185,14 @@ pub async fn create_invitation(
         .bind(member.tenant_id)
         .fetch_one(&mut *tx)
         .await?;
+    audit::record(
+        &mut tx,
+        member.tenant_id,
+        member.user.id,
+        AuditAction::InvitationSent,
+        json!({ "invitation_id": invitation.id, "email": invitation.email, "role": invitation.role }),
+    )
+    .await?;
     tx.commit().await?;
     rate_limit::record(&state.db, &INVITATIONS_PER_ORG, &org_key).await?;
 
@@ -264,16 +274,23 @@ pub async fn cancel_invitation(
 
     let mut tx = member.begin(&state.db).await?;
     // RLS: an id from another organisation matches nothing here, so it's a 404.
-    let deleted = sqlx::query("DELETE FROM invitations WHERE id = $1 AND accepted_at IS NULL")
-        .bind(invitation_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+    let (email, role): (String, TenantRole) = sqlx::query_as(
+        "DELETE FROM invitations WHERE id = $1 AND accepted_at IS NULL RETURNING email, role",
+    )
+    .bind(invitation_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::NotFound)?;
+    audit::record(
+        &mut tx,
+        member.tenant_id,
+        member.user.id,
+        AuditAction::InvitationCancelled,
+        json!({ "invitation_id": invitation_id, "email": email, "role": role }),
+    )
+    .await?;
     tx.commit().await?;
 
-    if deleted == 0 {
-        return Err(AppError::NotFound);
-    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -379,6 +396,14 @@ pub async fn accept_invitation(
         .bind(invitation_id)
         .execute(&mut *tx)
         .await?;
+    audit::record(
+        &mut tx,
+        tenant_id,
+        auth.id,
+        AuditAction::InvitationAccepted,
+        json!({ "invitation_id": invitation_id, "email": invited_email, "role": role }),
+    )
+    .await?;
 
     let org: MyOrg = sqlx::query_as(
         "SELECT t.id, t.name, t.slug, t.kind, m.role

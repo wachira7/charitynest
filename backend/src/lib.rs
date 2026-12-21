@@ -1,14 +1,17 @@
 //! CharityNest API as a library: `main.rs` runs it, and the integration tests in
 //! `tests/` build the same router without starting a real server.
 
+pub mod audit;
 pub mod auth;
 pub mod config;
+pub mod currency;
 pub mod db;
 pub mod email;
 pub mod error;
 pub mod json;
 pub mod maintenance;
 pub mod openapi;
+pub mod query;
 pub mod rate_limit;
 pub mod roles;
 pub mod routes;

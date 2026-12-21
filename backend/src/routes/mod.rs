@@ -1,6 +1,7 @@
 //! HTTP routes. Each feature gets its own module exposing a `router()` that is
 //! merged in here, and its handlers are listed in `openapi.rs` for the docs.
 
+pub mod audit_log;
 pub mod auth;
 pub mod health;
 pub mod invitations;
@@ -20,4 +21,5 @@ pub fn router() -> Router<AppState> {
         .merge(orgs::router())
         .merge(invitations::router())
         .merge(members::router())
+        .merge(audit_log::router())
 }
