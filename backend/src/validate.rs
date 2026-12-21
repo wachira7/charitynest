@@ -82,6 +82,33 @@ pub fn optional_phone(input: Option<&str>) -> Result<Option<String>, AppError> {
     }
 }
 
+/// A positive decimal number written as a string, e.g. `"0.25"` or `"1500"`, with at
+/// most `max_decimals` decimal places. Strings rather than JSON numbers, because most
+/// JSON parsers turn numbers into 64-bit floats, which can't hold 0.1 exactly, let
+/// alone ETH's 18 decimal places.
+pub fn positive_decimal(input: &str, field: &str, max_decimals: usize) -> Result<String, AppError> {
+    let text = input.trim();
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    let digits_only = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    let well_formed = (1..=30).contains(&whole.len())
+        && digits_only(whole)
+        && digits_only(fraction)
+        && fraction.len() <= max_decimals
+        && !(text.contains('.') && fraction.is_empty());
+    if !well_formed {
+        return Err(AppError::BadRequest(format!(
+            "{field} must be a positive number written as a string, like \"0.25\", \
+             with at most {max_decimals} decimal places"
+        )));
+    }
+    if !text.chars().any(|c| matches!(c, '1'..='9')) {
+        return Err(AppError::BadRequest(format!(
+            "{field} must be more than zero"
+        )));
+    }
+    Ok(text.to_string())
+}
+
 /// URL-friendly identifier such as `st-mark-parish`: 3 to 63 lowercase letters,
 /// digits and single hyphens, not starting or ending with a hyphen.
 pub fn slug(input: &str) -> Result<String, AppError> {
@@ -158,5 +185,27 @@ mod tests {
         assert!(super::optional_phone(Some("123")).is_err());
         assert_eq!(super::optional_email(Some("")).unwrap(), None);
         assert!(super::optional_email(Some("nope")).is_err());
+    }
+
+    #[test]
+    fn positive_decimals() {
+        let d = |s: &str| super::positive_decimal(s, "amount", 18);
+        assert_eq!(d(" 0.25 ").unwrap(), "0.25");
+        assert_eq!(d("1500").unwrap(), "1500");
+        assert_eq!(d("0.000000000000000001").unwrap(), "0.000000000000000001");
+        for bad in [
+            "",
+            "0",
+            "0.000",
+            "-1",
+            "1.",
+            ".5",
+            "1e5",
+            "1,000",
+            "0.0000000000000000001",
+            "abc",
+        ] {
+            assert!(d(bad).is_err(), "{bad:?}");
+        }
     }
 }

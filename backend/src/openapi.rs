@@ -7,7 +7,9 @@ use utoipa::{
     openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
 };
 
-use crate::routes::{audit_log, auth, funders, health, invitations, members, orgs, password_reset};
+use crate::routes::{
+    audit_log, auth, funders, health, invitations, members, orgs, password_reset, transactions,
+};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -31,6 +33,14 @@ use crate::routes::{audit_log, auth, funders, health, invitations, members, orgs
         funders::create_funder,
         funders::get_funder,
         funders::update_funder,
+        transactions::record_transaction,
+        transactions::list_transactions,
+        transactions::get_transaction,
+        transactions::approve_transaction,
+        transactions::reject_transaction,
+        transactions::withdraw_transaction,
+        transactions::reverse_transaction,
+        transactions::summary,
         members::list_members,
         members::change_role,
         members::remove_member,
@@ -47,6 +57,7 @@ use crate::routes::{audit_log, auth, funders, health, invitations, members, orgs
         (name = "organisations", description = "Organisations (tenants)"),
         (name = "members", description = "Members of an organisation and their roles"),
         (name = "funders", description = "Who the organisation's money comes from"),
+        (name = "transactions", description = "Money in and out, approvals and totals"),
         (name = "invitations", description = "Inviting people to join an organisation"),
     )
 )]
