@@ -3,6 +3,7 @@
 
 pub mod audit_log;
 pub mod auth;
+pub mod funders;
 pub mod health;
 pub mod invitations;
 pub mod members;
@@ -22,4 +23,5 @@ pub fn router() -> Router<AppState> {
         .merge(invitations::router())
         .merge(members::router())
         .merge(audit_log::router())
+        .merge(funders::router())
 }

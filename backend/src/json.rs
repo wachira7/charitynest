@@ -13,7 +13,7 @@ use axum::{
     extract::{FromRequest, rejection::JsonRejection},
     response::{IntoResponse, Response},
 };
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::AppError;
 
@@ -37,4 +37,20 @@ impl From<JsonRejection> for AppError {
             message: rejection.body_text(),
         }
     }
+}
+
+/// For optional fields in PATCH bodies that can also be cleared. Use on an
+/// `Option<Option<T>>` field with `#[serde(default, deserialize_with = "crate::json::present")]`:
+///
+/// - field left out → `None` (keep the current value; `default` does this)
+/// - `"field": null` → `Some(None)` (clear it)
+/// - `"field": value` → `Some(Some(value))` (set it)
+///
+/// Plain serde can't tell the first two apart: both become `None`.
+pub fn present<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }

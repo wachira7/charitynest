@@ -62,6 +62,7 @@ cargo test --test orgs            # create and view organisations
 cargo test --test members         # list members, change roles, remove, leave
 cargo test --test settings        # currency, rename, approval threshold
 cargo test --test audit_log       # what's recorded, who can read it, paging
+cargo test --test funders         # add, edit, archive funders
 cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
@@ -124,6 +125,15 @@ removing the last one returns 409, so make someone else admin first.
   `{"threshold": 5000000}`; `0` means every transaction needs a second person,
   `null` turns approval off (the default). Turning it on needs at least two admins
   or treasurers, since nobody approves their own transactions.
+
+## Funders
+
+Who the money comes from: `individual`, `organisation` (foundation, NGO, company,
+church body), `government`, or `internal` (the organisation's own money: offerings,
+dues, fundraising). Every organisation starts with an internal **Own funds** funder.
+`/orgs/{org_id}/funders`: admins and treasurers add and edit (`PATCH`, where `null`
+clears email, phone or notes); secretaries can view. Funders are archived
+(`{"archived": true}`), never deleted, because transactions refer to them.
 
 ## Audit log
 

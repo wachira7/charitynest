@@ -24,6 +24,8 @@ pub enum AuditAction {
     MemberRoleChanged,
     MemberRemoved,
     MemberLeft,
+    FunderCreated,
+    FunderUpdated,
 }
 
 impl AuditAction {
@@ -38,6 +40,8 @@ impl AuditAction {
             AuditAction::MemberRoleChanged => "member_role_changed",
             AuditAction::MemberRemoved => "member_removed",
             AuditAction::MemberLeft => "member_left",
+            AuditAction::FunderCreated => "funder_created",
+            AuditAction::FunderUpdated => "funder_updated",
         }
     }
 }
@@ -82,6 +86,8 @@ mod tests {
             MemberRoleChanged,
             MemberRemoved,
             MemberLeft,
+            FunderCreated,
+            FunderUpdated,
         ] {
             let json = serde_json::to_value(action).unwrap();
             assert_eq!(json, action.as_str(), "{action:?}");

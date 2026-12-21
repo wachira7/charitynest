@@ -416,3 +416,32 @@ async fn currency_is_fixed_but_threshold_can_change(pool: PgPool) {
         .unwrap();
     assert_eq!(updated.rows_affected(), 1, "only its own organisation");
 }
+
+#[sqlx::test]
+async fn funders_cannot_be_deleted_or_moved(pool: PgPool) {
+    let s = seed(&pool).await;
+    // Seeded organisations got their "Own funds" funder from the trigger.
+    let own_funds: Uuid =
+        sqlx::query_scalar("SELECT id FROM funders WHERE tenant_id = $1 AND kind = 'internal'")
+            .bind(s.tenant_a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    for (sql, bind_b) in [
+        ("DELETE FROM funders WHERE id = $1", false),
+        ("UPDATE funders SET tenant_id = $2 WHERE id = $1", true),
+    ] {
+        let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+        let mut query = sqlx::query(sql).bind(own_funds);
+        if bind_b {
+            query = query.bind(s.tenant_b);
+        }
+        let err = query.execute(&mut *tx).await.unwrap_err();
+        assert_eq!(
+            db_error(err).0,
+            "42501",
+            "{sql}: expected permission denied"
+        );
+    }
+}
