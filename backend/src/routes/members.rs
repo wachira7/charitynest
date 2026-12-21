@@ -14,10 +14,12 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
+    audit::{self, AuditAction},
     auth::OrgMember,
     error::{AppError, ErrorBody, is_constraint_violation},
     json::Json,
@@ -57,6 +59,23 @@ fn last_admin_error(err: sqlx::Error) -> AppError {
     } else {
         err.into()
     }
+}
+
+/// The member's email and current role, locked until the transaction ends so a
+/// concurrent change can't slip in between reading and writing. 404 if not a member.
+async fn lock_member(
+    conn: &mut sqlx::PgConnection,
+    user_id: Uuid,
+) -> Result<(String, TenantRole), AppError> {
+    sqlx::query_as(
+        "SELECT u.email, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+         WHERE m.user_id = $1
+         FOR UPDATE OF m",
+    )
+    .bind(user_id)
+    .fetch_optional(conn)
+    .await?
+    .ok_or(AppError::NotFound)
 }
 
 /// The `{user_id}` from the path; a malformed id is just "not found".
@@ -123,6 +142,8 @@ pub async fn change_role(
     let user_id = parse_user_id(&user_id)?;
 
     let mut tx = member.begin(&state.db).await?;
+    let (email, old_role) = lock_member(&mut tx, user_id).await?;
+
     // `WITH ... RETURNING` updates the row and returns it with the user's details.
     let updated: Member = sqlx::query_as(
         "WITH m AS (
@@ -137,6 +158,16 @@ pub async fn change_role(
     .await
     .map_err(last_admin_error)?
     .ok_or(AppError::NotFound)?;
+    if old_role != req.role {
+        audit::record(
+            &mut tx,
+            member.tenant_id,
+            member.user.id,
+            AuditAction::MemberRoleChanged,
+            json!({ "user_id": user_id, "email": email, "from": old_role, "to": req.role }),
+        )
+        .await?;
+    }
     tx.commit().await?;
 
     Ok(Json(updated))
@@ -171,16 +202,26 @@ pub async fn remove_member(
     }
 
     let mut tx = member.begin(&state.db).await?;
-    let removed = sqlx::query("DELETE FROM memberships WHERE user_id = $1")
+    let (email, role) = lock_member(&mut tx, user_id).await?;
+    sqlx::query("DELETE FROM memberships WHERE user_id = $1")
         .bind(user_id)
         .execute(&mut *tx)
         .await
-        .map_err(last_admin_error)?
-        .rows_affected();
+        .map_err(last_admin_error)?;
+    let action = if leaving {
+        AuditAction::MemberLeft
+    } else {
+        AuditAction::MemberRemoved
+    };
+    audit::record(
+        &mut tx,
+        member.tenant_id,
+        member.user.id,
+        action,
+        json!({ "user_id": user_id, "email": email, "role": role }),
+    )
+    .await?;
     tx.commit().await?;
 
-    if removed == 0 {
-        return Err(AppError::NotFound);
-    }
     Ok(StatusCode::NO_CONTENT)
 }

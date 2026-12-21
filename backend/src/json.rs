@@ -32,7 +32,7 @@ impl<T: Serialize> IntoResponse for Json<T> {
 /// Lets the derive above (and `?`) turn axum's rejection into our error type.
 impl From<JsonRejection> for AppError {
     fn from(rejection: JsonRejection) -> Self {
-        AppError::InvalidBody {
+        AppError::InvalidRequest {
             status: rejection.status(),
             message: rejection.body_text(),
         }

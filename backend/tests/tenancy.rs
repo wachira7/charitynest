@@ -336,3 +336,83 @@ async fn memberships_only_change_role_and_invitations_never_change(pool: PgPool)
         .unwrap_err();
     assert_eq!(db_error(err).0, "42501", "expected permission denied");
 }
+
+#[sqlx::test]
+async fn audit_log_is_append_only_and_private(pool: PgPool) {
+    let s = seed(&pool).await;
+    let insert = "INSERT INTO audit_log (tenant_id, actor_id, action) VALUES ($1, $2, 'test')";
+
+    // The app can add entries for its own organisation, and read them.
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    sqlx::query(insert)
+        .bind(s.tenant_a)
+        .bind(s.alice)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    tx.commit().await.unwrap();
+
+    // ...but never change or delete them, or write into another organisation's log.
+    for sql in [
+        "UPDATE audit_log SET action = 'forged'",
+        "DELETE FROM audit_log",
+    ] {
+        let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+        let err = sqlx::query(sql).execute(&mut *tx).await.unwrap_err();
+        assert_eq!(
+            db_error(err).0,
+            "42501",
+            "{sql}: expected permission denied"
+        );
+    }
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let err = sqlx::query(insert)
+        .bind(s.tenant_b)
+        .bind(s.alice)
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501", "row-level security");
+    drop(tx);
+
+    // Organisation B can't see A's entry.
+    let mut tx = begin_tenant_tx(&pool, s.tenant_b, s.bob).await.unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_log")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    drop(tx);
+
+    // Even system context (the table owner) can't rewrite an entry.
+    let err = sqlx::query("UPDATE audit_log SET action = 'forged'")
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501");
+}
+
+#[sqlx::test]
+async fn currency_is_fixed_but_threshold_can_change(pool: PgPool) {
+    let s = seed(&pool).await;
+
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let err = sqlx::query("UPDATE tenants SET currency = 'USD'")
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501", "expected permission denied");
+    drop(tx);
+
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let updated = sqlx::query("UPDATE tenants SET approval_threshold = 0")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 1, "only its own organisation");
+}

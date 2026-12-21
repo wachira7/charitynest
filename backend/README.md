@@ -60,6 +60,8 @@ cargo test --test password_reset  # forgot / reset password
 cargo test --test maintenance     # clean-up of expired rows
 cargo test --test orgs            # create and view organisations
 cargo test --test members         # list members, change roles, remove, leave
+cargo test --test settings        # currency, rename, approval threshold
+cargo test --test audit_log       # what's recorded, who can read it, paging
 cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
@@ -110,6 +112,26 @@ the link, register as that address, Authorize with the new token, and accept.
 `DELETE` on the same path removes a member; both are for admins. Any member can `DELETE`
 their own id to leave. An organisation always keeps at least one admin: demoting or
 removing the last one returns 409, so make someone else admin first.
+
+## Organisation settings
+
+- **Currency:** chosen at registration (`"currency": "UGX"`, default `KES`; list at
+  `GET /currencies`) and fixed afterwards. Amounts are always whole numbers of the
+  smallest unit: KES 50,000.00 is `5000000`. Donations in other currencies, crypto
+  included, will keep their original amount on the transaction.
+- **Name and kind:** `PATCH /orgs/{org_id}` (admins).
+- **Approval threshold:** `PUT /orgs/{org_id}/approval-threshold` (admins) with
+  `{"threshold": 5000000}`; `0` means every transaction needs a second person,
+  `null` turns approval off (the default). Turning it on needs at least two admins
+  or treasurers, since nobody approves their own transactions.
+
+## Audit log
+
+Every change above, plus invitations and member changes, adds an entry to
+`audit_log` in the same transaction as the change. `GET /orgs/{org_id}/audit-log`
+(admins and treasurers) returns them newest first, 50 per page; pass the last `id` as
+`?before=` for the next page. The app role can only insert and read entries, and a
+trigger stops even the table owner from editing one.
 
 ## Multitenancy
 

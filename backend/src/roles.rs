@@ -47,6 +47,10 @@ pub enum Action {
     RecordFinances,
     /// See financial records and reports.
     ViewFinances,
+    /// Approve or reject transactions recorded by someone else.
+    ApproveFinances,
+    /// Read the organisation's audit log.
+    ViewAuditLog,
     /// Manage projects, documents and announcements.
     ManageDocuments,
     /// See dashboards and published reports.
@@ -54,6 +58,22 @@ pub enum Action {
 }
 
 impl TenantRole {
+    /// Every role, e.g. to find which roles may perform an action.
+    pub const ALL: [TenantRole; 4] = [
+        TenantRole::Admin,
+        TenantRole::Treasurer,
+        TenantRole::Secretary,
+        TenantRole::Member,
+    ];
+
+    /// The roles allowed to perform `action`, e.g. who counts as an approver.
+    pub fn allowed_to(action: Action) -> Vec<TenantRole> {
+        Self::ALL
+            .into_iter()
+            .filter(|role| role.can(action))
+            .collect()
+    }
+
     /// The role's name as written in the API and the database, e.g. `"treasurer"`.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -72,11 +92,19 @@ impl TenantRole {
         match (self, action) {
             (Admin, _) => true,
 
-            (Treasurer, ManageFunders | RecordFinances | ViewFinances | ViewDashboard) => true,
+            (
+                Treasurer,
+                ManageFunders | RecordFinances | ViewFinances | ApproveFinances | ViewAuditLog
+                | ViewDashboard,
+            ) => true,
             (Treasurer, ManageMembers | ManageSettings | ManageDocuments) => false,
 
             (Secretary, ManageDocuments | ViewFinances | ViewDashboard) => true,
-            (Secretary, ManageMembers | ManageSettings | ManageFunders | RecordFinances) => false,
+            (
+                Secretary,
+                ManageMembers | ManageSettings | ManageFunders | RecordFinances | ApproveFinances
+                | ViewAuditLog,
+            ) => false,
 
             (Member, ViewDashboard) => true,
             (Member, _) => false,
@@ -96,6 +124,8 @@ mod tests {
             ManageFunders,
             RecordFinances,
             ViewFinances,
+            ApproveFinances,
+            ViewAuditLog,
             ManageDocuments,
             ViewDashboard,
         ] {
@@ -118,6 +148,18 @@ mod tests {
         assert!(!Member.can(RecordFinances));
         // The secretary can read the books but not change them.
         assert!(Secretary.can(ViewFinances));
+    }
+
+    #[test]
+    fn approvers_are_admins_and_treasurers() {
+        assert_eq!(
+            super::TenantRole::allowed_to(ApproveFinances),
+            vec![Admin, Treasurer]
+        );
+        assert_eq!(
+            super::TenantRole::allowed_to(ViewAuditLog),
+            vec![Admin, Treasurer]
+        );
     }
 
     #[test]

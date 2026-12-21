@@ -7,35 +7,9 @@ use axum::{
     Router,
     http::{Method, StatusCode},
 };
-use common::{api, create_org, get, register, send};
+use common::{add_member, api, create_org, get, register, send};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-/// Registers `email` and adds them to `org_id` with `role`, straight in the database
-/// (joining through an invitation is covered by `tests/invitations.rs`).
-/// Returns their session token and user id.
-async fn add_member(
-    app: &Router,
-    pool: &PgPool,
-    org_id: &str,
-    email: &str,
-    role: &str,
-) -> (String, String) {
-    let token = register(app, email).await;
-    let (_, me) = get(app, "/auth/me", Some(&token)).await;
-    let user_id = me["user"]["id"].as_str().unwrap().to_string();
-    sqlx::query(
-        "INSERT INTO memberships (tenant_id, user_id, role)
-         VALUES ($1::uuid, $2::uuid, $3::tenant_role)",
-    )
-    .bind(org_id)
-    .bind(&user_id)
-    .bind(role)
-    .execute(pool)
-    .await
-    .unwrap();
-    (token, user_id)
-}
 
 async fn my_user_id(app: &Router, token: &str) -> String {
     let (_, me) = get(app, "/auth/me", Some(token)).await;
