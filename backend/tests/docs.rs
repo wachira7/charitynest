@@ -24,6 +24,8 @@ async fn openapi_document_lists_the_endpoints() {
         "/orgs/{org_id}/approval-threshold",
         "/orgs/{org_id}/audit-log",
         "/currencies",
+        "/orgs/{org_id}/funders",
+        "/orgs/{org_id}/funders/{funder_id}",
         "/orgs/{org_id}/members/{user_id}",
         "/orgs/{org_id}/invitations",
         "/orgs/{org_id}/invitations/{invitation_id}",
