@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod health;
+pub mod invitations;
 pub mod orgs;
 pub mod password_reset;
 
@@ -16,4 +17,5 @@ pub fn router() -> Router<AppState> {
         .merge(auth::router())
         .merge(password_reset::router())
         .merge(orgs::router())
+        .merge(invitations::router())
 }

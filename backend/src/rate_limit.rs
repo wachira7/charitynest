@@ -56,6 +56,14 @@ pub const PASSWORD_RESETS_PER_IP: Limit = Limit {
     window_secs: 60 * 60,
 };
 
+/// Invitation emails sent by one organisation (stops a compromised or careless
+/// admin account from being used to spam arbitrary addresses).
+pub const INVITATIONS_PER_ORG: Limit = Limit {
+    kind: "invitation:org",
+    max: 50,
+    window_secs: 60 * 60,
+};
+
 /// Fails with 429 if `subject` has already reached `limit`.
 pub async fn check(db: &PgPool, limit: &Limit, subject: &str) -> Result<(), AppError> {
     // Count recent events, and work out when the oldest of them leaves the window.

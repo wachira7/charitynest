@@ -6,8 +6,7 @@ mod common;
 use std::time::Duration;
 
 use axum::{Router, http::StatusCode};
-use charitynest_api::state::AppState;
-use common::{PASSWORD, api_with_state, get, post, register};
+use common::{PASSWORD, api_with_state, get, post, register, token_in, wait_for_email};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -32,23 +31,6 @@ async fn reset(app: &Router, token: &str, password: &str) -> StatusCode {
 async fn login(app: &Router, password: &str) -> StatusCode {
     let body = json!({ "email": "alice@example.org", "password": password });
     post(app, "/auth/login", None, Some(body)).await.0
-}
-
-/// Emails are sent in the background, so wait (briefly) for the `n`th one.
-async fn wait_for_email(state: &AppState, n: usize) -> charitynest_api::email::Email {
-    for _ in 0..100 {
-        if let Some(email) = state.mailer.sent().get(n - 1) {
-            return email.clone();
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("email #{n} was never sent");
-}
-
-/// The token from the reset link in an email body.
-fn token_in(body: &str) -> String {
-    let start = body.find("token=").expect("link with token") + "token=".len();
-    body[start..].split_whitespace().next().unwrap().to_string()
 }
 
 #[sqlx::test]

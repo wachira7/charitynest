@@ -1,5 +1,5 @@
 //! Periodic clean-up of rows that are no longer useful: expired sessions, old reset
-//! tokens and old rate-limit events. Run hourly by a background task in `main.rs`.
+//! tokens, long-expired invitations and old rate-limit events. Run hourly by a background task in `main.rs`.
 
 use std::time::Duration;
 
@@ -11,6 +11,9 @@ pub async fn delete_expired(db: &PgPool) -> Result<u64, sqlx::Error> {
     for sql in [
         "DELETE FROM sessions WHERE expires_at < now()",
         "DELETE FROM password_resets WHERE expires_at < now() - interval '1 day'",
+        // Unused invitations, a month after they expired. Accepted ones are kept as a
+        // record of who invited whom.
+        "DELETE FROM invitations WHERE accepted_at IS NULL AND expires_at < now() - interval '30 days'",
         // The longest rate-limit window is one hour; keep a day for investigations.
         "DELETE FROM rate_limit_events WHERE created_at < now() - interval '1 day'",
     ] {

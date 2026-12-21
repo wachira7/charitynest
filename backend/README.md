@@ -32,7 +32,7 @@ cp .env.example .env
 cargo run                               # http://localhost:8080/docs  (Swagger UI)
 ```
 
-Emails the API sends (password reset, later invitations) land in Mailpit's inbox at
+Emails the API sends (password reset, invitations) land in Mailpit's inbox at
 http://localhost:8025. Nothing is delivered to real addresses.
 
 In Swagger UI: call `POST /auth/register` or `POST /auth/login`, copy the `token`,
@@ -59,6 +59,7 @@ cargo test --test auth            # register, login, logout, me, rate limits, br
 cargo test --test password_reset  # forgot / reset password
 cargo test --test maintenance     # clean-up of expired rows
 cargo test --test orgs            # organisations and members
+cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
 cargo test --test auth login      # only tests in auth whose name contains "login"
@@ -80,11 +81,26 @@ A new module gets a new file `tests/<module>.rs` starting with `mod common;`.
   | Failed logins, per IP | 50 per 15 min |
   | Sign-ups, per IP | 20 per hour |
   | Password-reset requests, per email / per IP | 3 / 20 per hour |
+  | Invitations sent, per organisation | 50 per hour |
 
   Locked yourself out while testing? `docker compose exec postgres psql -U charitynest
   -d charitynest -c "DELETE FROM rate_limit_events"`.
 - **Password reset:** `POST /auth/password/forgot` emails a one-time link (valid 1 hour);
   `POST /auth/password/reset` sets the new password and logs out every session.
+
+## Invitations
+
+1. An admin calls `POST /orgs/{org_id}/invitations` with an email and a role. A link,
+   valid 7 days, is emailed (`{APP_URL}/accept-invite?token=...`). Inviting the same
+   address again replaces the old link.
+2. `POST /invitations/preview` with the token shows the organisation, role and invited
+   address, without logging in.
+3. The invitee logs in or registers **with the invited address** and calls
+   `POST /invitations/accept`. Another account gets 403, so a forwarded email is useless.
+
+Admins can list pending invitations (`GET`) and cancel one (`DELETE .../{invitation_id}`).
+To try it in Swagger: invite an address, open the email in Mailpit, copy the token from
+the link, register as that address, Authorize with the new token, and accept.
 
 ## Multitenancy
 
@@ -93,8 +109,8 @@ Handlers that act inside an organisation use `db::begin_tenant_tx(pool, tenant_i
 the transaction switches to the `charitynest_app` role and sets the current tenant, so
 Postgres hides every other organisation's rows. `tests/tenancy.rs` proves this.
 
-Only sign-up, login, invitation acceptance and platform-admin operations use the
-pool directly (no RLS).
+Only sign-up, login, password reset, invitation preview/acceptance and platform-admin
+operations use the pool directly (no RLS), because they run before a tenant is known.
 
 New migration: `cargo install sqlx-cli --no-default-features --features rustls,postgres`
 once, then `sqlx migrate add <name>`.

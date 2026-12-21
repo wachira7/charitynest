@@ -54,6 +54,16 @@ pub enum Action {
 }
 
 impl TenantRole {
+    /// The role's name as written in the API and the database, e.g. `"treasurer"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TenantRole::Admin => "admin",
+            TenantRole::Treasurer => "treasurer",
+            TenantRole::Secretary => "secretary",
+            TenantRole::Member => "member",
+        }
+    }
+
     /// Whether this role is allowed to perform `action`.
     pub fn can(self, action: Action) -> bool {
         use Action::*;
