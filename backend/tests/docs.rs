@@ -3,8 +3,8 @@
 
 mod common;
 
-use axum::http::StatusCode;
-use common::{api_without_db, get};
+use axum::http::{Method, StatusCode};
+use common::{api_without_db, get, send_raw};
 
 #[tokio::test]
 async fn openapi_document_lists_the_endpoints() {
@@ -35,4 +35,25 @@ async fn swagger_ui_is_served() {
     // `get` parses JSON; Swagger UI is HTML, so only the status matters here.
     let (status, _) = get(&api_without_db(), "/docs/", None).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn swagger_ui_remembers_the_token_across_reloads() {
+    // Swagger UI reads its settings from this script; `persistAuthorization` keeps
+    // the token entered under "Authorize" in the browser's localStorage.
+    let (status, _, script) = send_raw(
+        &api_without_db(),
+        Method::GET,
+        "/docs/swagger-initializer.js",
+        None,
+        None,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        script.contains(r#""persistAuthorization": true"#),
+        "{script}"
+    );
+    assert!(script.contains("/openapi.json"), "{script}");
 }

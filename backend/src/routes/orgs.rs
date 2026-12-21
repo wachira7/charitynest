@@ -5,7 +5,7 @@
 //! transaction, so Row-Level Security applies.
 
 use axum::{
-    Json, Router,
+    Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::{
     auth::{AuthUser, OrgMember},
     error::{AppError, ErrorBody, is_unique_violation},
+    json::Json,
     roles::{Action, TenantRole},
     state::AppState,
     validate,
@@ -30,12 +31,28 @@ pub fn router() -> Router<AppState> {
         .route("/orgs/{org_id}/members", get(list_members))
 }
 
+/// What kind of organisation this is. Kept broad on purpose: finer detail
+/// (denomination, specialism) will go in a free-text field, not new values.
+/// Must match the Postgres enum `tenant_kind` (see the migrations).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[sqlx(type_name = "tenant_kind", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum TenantKind {
+    /// Churches, mosques, temples, synagogues, ministries.
     Religious,
+    /// Registered NGOs and international charities.
     Ngo,
+    /// Community-based organisations, self-help groups, chamas, youth and women's groups.
+    Community,
+    /// Foundations and trusts.
+    Foundation,
+    /// Schools, colleges, bursary and scholarship programmes.
+    Education,
+    /// Clinics, hospices, health outreach programmes.
+    Health,
+    /// Businesses with a social mission.
+    SocialEnterprise,
+    /// Anything else.
     Other,
 }
 
@@ -77,6 +94,7 @@ pub struct Member {
         (status = 400, description = "Invalid input", body = ErrorBody),
         (status = 401, description = "Not logged in", body = ErrorBody),
         (status = 409, description = "Slug already taken", body = ErrorBody),
+        (status = 422, description = "Body is valid JSON but the wrong shape (missing field, unknown value)", body = ErrorBody),
     )
 )]
 pub async fn create_org(

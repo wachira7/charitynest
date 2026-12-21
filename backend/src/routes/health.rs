@@ -3,12 +3,13 @@
 //! - `GET /health`       liveness: the process is up (no dependencies touched).
 //! - `GET /health/ready` readiness: the process can reach Postgres.
 
-use axum::{Json, Router, extract::State, routing::get};
+use axum::{Router, extract::State, routing::get};
 use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::{
     error::{AppError, ErrorBody},
+    json::Json,
     state::AppState,
 };
 

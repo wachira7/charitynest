@@ -17,6 +17,11 @@ pub enum AppError {
     #[error("{0}")]
     BadRequest(String),
 
+    /// The request body couldn't be read as the expected JSON (see `crate::json`).
+    /// Keeps axum's status: 400 malformed, 415 wrong content type, 422 wrong shape.
+    #[error("{message}")]
+    InvalidBody { status: StatusCode, message: String },
+
     /// Missing, invalid or expired credentials.
     #[error("unauthorized")]
     Unauthorized,
@@ -55,6 +60,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match &self {
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            AppError::InvalidBody { status, .. } => *status,
             AppError::Unauthorized => StatusCode::UNAUTHORIZED,
             AppError::Forbidden => StatusCode::FORBIDDEN,
             AppError::NotFound => StatusCode::NOT_FOUND,

@@ -129,3 +129,42 @@ pub async fn create_org(app: &Router, token: &str, slug: &str) -> String {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     body["id"].as_str().unwrap().to_string()
 }
+
+/// Sends a request with a raw body and optional content type, and returns the status,
+/// the `Content-Type` header and the body as text. For malformed bodies and non-JSON pages.
+pub async fn send_raw(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    content_type: Option<&str>,
+    body: &str,
+) -> (StatusCode, String, String) {
+    let addr: SocketAddr = format!("{TEST_IP}:40000").parse().expect("test IP");
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .extension(ConnectInfo(addr));
+    if let Some(token) = token {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(content_type) = content_type {
+        req = req.header(header::CONTENT_TYPE, content_type);
+    }
+    let req = req.body(Body::from(body.to_string())).unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let content_type = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        content_type,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
+}

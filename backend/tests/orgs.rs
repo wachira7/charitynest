@@ -3,8 +3,8 @@
 
 mod common;
 
-use axum::http::StatusCode;
-use common::{api, create_org, get, post, register};
+use axum::http::{Method, StatusCode};
+use common::{api, create_org, get, post, register, send_raw};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -80,4 +80,83 @@ async fn suspended_org_is_closed_to_members(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (_, me) = get(&app, "/auth/me", Some(&token)).await;
     assert_eq!(me["organisations"], json!([]));
+}
+
+#[sqlx::test]
+async fn every_org_kind_can_be_used(pool: PgPool) {
+    let app = api(pool);
+    let token = register(&app, "alice@example.org").await;
+
+    for kind in [
+        "religious",
+        "ngo",
+        "community",
+        "foundation",
+        "education",
+        "health",
+        "social_enterprise",
+        "other",
+    ] {
+        let slug = format!("org-{}", kind.replace('_', "-"));
+        let body = json!({ "name": "Some Org", "slug": slug, "kind": kind });
+        let (status, org) = post(&app, "/orgs", Some(&token), Some(body)).await;
+        assert_eq!(status, StatusCode::CREATED, "{kind}: {org}");
+        assert_eq!(org["kind"], kind);
+
+        let (_, fetched) = get(
+            &app,
+            &format!("/orgs/{}", org["id"].as_str().unwrap()),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(fetched["kind"], kind, "read back from Postgres");
+    }
+}
+
+#[sqlx::test]
+async fn bad_request_bodies_get_json_errors(pool: PgPool) {
+    let app = api(pool);
+    let token = register(&app, "alice@example.org").await;
+    let json = Some("application/json");
+
+    for (content_type, body, expected, mentions) in [
+        // The body from the Swagger screenshot: a kind that doesn't exist.
+        (
+            json,
+            r#"{"name":"GloAdvocates","slug":"glo-advocates","kind":"Legal"}"#,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown variant `Legal`",
+        ),
+        (
+            json,
+            r#"{"name":"GloAdvocates","slug":"glo-advocates"}"#,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "missing field `kind`",
+        ),
+        (json, r#"{"name": "#, StatusCode::BAD_REQUEST, "JSON"),
+        (
+            None,
+            r#"{"name":"GloAdvocates","slug":"glo-advocates","kind":"ngo"}"#,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type",
+        ),
+    ] {
+        let (status, response_type, text) = send_raw(
+            &app,
+            Method::POST,
+            "/orgs",
+            Some(&token),
+            content_type,
+            body,
+        )
+        .await;
+        assert_eq!(status, expected, "{body}");
+        assert!(
+            response_type.starts_with("application/json"),
+            "{body}: {response_type}"
+        );
+        let error: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains(mentions), "{body}: {message}");
+    }
 }

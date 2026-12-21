@@ -4,7 +4,7 @@
 //! organisation involved yet, and the user may belong to several.
 
 use axum::{
-    Json, Router,
+    Router,
     extract::State,
     http::StatusCode,
     routing::{get, post},
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::{
     auth::{AuthUser, ClientIp, password, session},
     error::{AppError, ErrorBody, is_unique_violation},
+    json::Json,
     rate_limit::{
         self, LOGIN_FAILURES_PER_ACCOUNT_AND_IP, LOGIN_FAILURES_PER_IP, REGISTRATIONS_PER_IP,
     },
@@ -91,6 +92,7 @@ pub struct MeResponse {
         (status = 400, description = "Invalid input", body = ErrorBody),
         (status = 409, description = "Email already registered", body = ErrorBody),
         (status = 429, description = "Too many sign-ups from this address", body = ErrorBody),
+        (status = 422, description = "Body is valid JSON but the wrong shape (missing field, unknown value)", body = ErrorBody),
     )
 )]
 pub async fn register(
@@ -145,6 +147,7 @@ struct UserWithHash {
         (status = 200, description = "Logged in", body = AuthResponse),
         (status = 401, description = "Wrong email or password", body = ErrorBody),
         (status = 429, description = "Too many failed attempts; see the Retry-After header", body = ErrorBody),
+        (status = 422, description = "Body is valid JSON but the wrong shape (missing field, unknown value)", body = ErrorBody),
     )
 )]
 pub async fn login(

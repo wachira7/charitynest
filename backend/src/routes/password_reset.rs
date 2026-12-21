@@ -6,7 +6,7 @@
 //! 2. `POST /auth/password/reset` with the token from the link and a new password.
 //!    The token is used up, and every session of that user is logged out.
 
-use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
+use axum::{Router, extract::State, http::StatusCode, routing::post};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -15,6 +15,7 @@ use crate::{
     auth::{ClientIp, password, session},
     email::Email,
     error::{AppError, ErrorBody},
+    json::Json,
     rate_limit::{self, PASSWORD_RESETS_PER_EMAIL, PASSWORD_RESETS_PER_IP},
     state::AppState,
     validate,
@@ -57,6 +58,7 @@ pub struct ResetPasswordRequest {
         (status = 202, description = "Accepted (same answer whether or not the account exists)", body = ForgotPasswordResponse),
         (status = 400, description = "Invalid email", body = ErrorBody),
         (status = 429, description = "Too many reset requests", body = ErrorBody),
+        (status = 422, description = "Body is valid JSON but the wrong shape (missing field, unknown value)", body = ErrorBody),
     )
 )]
 pub async fn forgot_password(
@@ -128,6 +130,7 @@ pub async fn forgot_password(
     responses(
         (status = 204, description = "Password changed; log in with the new password"),
         (status = 400, description = "Invalid/expired link, or unacceptable password", body = ErrorBody),
+        (status = 422, description = "Body is valid JSON but the wrong shape (missing field, unknown value)", body = ErrorBody),
     )
 )]
 pub async fn reset_password(

@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 argon2 = "0.6.0"
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["macros"] }
 base64 = "0.23.1"
 chrono = { version = "0.4.46", features = ["serde"] }
 dotenvy = "0.15.7"
