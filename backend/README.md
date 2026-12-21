@@ -58,7 +58,8 @@ cargo test --test docs            # /openapi.json, Swagger UI      (no DB needed
 cargo test --test auth            # register, login, logout, me, rate limits, breach check
 cargo test --test password_reset  # forgot / reset password
 cargo test --test maintenance     # clean-up of expired rows
-cargo test --test orgs            # organisations and members
+cargo test --test orgs            # create and view organisations
+cargo test --test members         # list members, change roles, remove, leave
 cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
@@ -101,6 +102,14 @@ A new module gets a new file `tests/<module>.rs` starting with `mod common;`.
 Admins can list pending invitations (`GET`) and cancel one (`DELETE .../{invitation_id}`).
 To try it in Swagger: invite an address, open the email in Mailpit, copy the token from
 the link, register as that address, Authorize with the new token, and accept.
+
+## Members
+
+`GET /orgs/{org_id}/members` lists members (anyone in the organisation).
+`PATCH /orgs/{org_id}/members/{user_id}` with `{"role": "treasurer"}` changes a role, and
+`DELETE` on the same path removes a member; both are for admins. Any member can `DELETE`
+their own id to leave. An organisation always keeps at least one admin: demoting or
+removing the last one returns 409, so make someone else admin first.
 
 ## Multitenancy
 

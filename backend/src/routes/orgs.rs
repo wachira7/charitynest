@@ -1,4 +1,4 @@
-//! Organisation (tenant) endpoints.
+//! Organisation (tenant) endpoints. Members are in `members.rs`.
 //!
 //! Creating an organisation happens in system context (it doesn't exist yet).
 //! Everything under `/orgs/{org_id}` uses the [`OrgMember`] extractor and a tenant
@@ -28,7 +28,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/orgs", post(create_org))
         .route("/orgs/{org_id}", get(get_org))
-        .route("/orgs/{org_id}/members", get(list_members))
 }
 
 /// What kind of organisation this is. Kept broad on purpose: finer detail
@@ -73,15 +72,6 @@ pub struct Org {
     pub slug: String,
     pub kind: TenantKind,
     pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
-pub struct Member {
-    pub user_id: Uuid,
-    pub name: String,
-    pub email: String,
-    pub role: TenantRole,
-    pub joined_at: DateTime<Utc>,
 }
 
 /// Register an organisation. The caller becomes its first admin.
@@ -160,33 +150,4 @@ pub async fn get_org(
             .await?;
     tx.commit().await?;
     Ok(Json(org))
-}
-
-/// The organisation's members and their roles. Any member.
-#[utoipa::path(
-    get, path = "/orgs/{org_id}/members", tag = "organisations",
-    security(("bearer" = [])),
-    params(("org_id" = Uuid, Path, description = "Organisation id")),
-    responses(
-        (status = 200, body = [Member]),
-        (status = 401, description = "Not logged in", body = ErrorBody),
-        (status = 404, description = "No such organisation, or not a member", body = ErrorBody),
-    )
-)]
-pub async fn list_members(
-    State(state): State<AppState>,
-    member: OrgMember,
-) -> Result<Json<Vec<Member>>, AppError> {
-    member.require(Action::ViewDashboard)?;
-    let mut tx = member.begin(&state.db).await?;
-
-    let members: Vec<Member> = sqlx::query_as(
-        "SELECT m.user_id, u.name, u.email, m.role, m.created_at AS joined_at
-         FROM memberships m JOIN users u ON u.id = m.user_id
-         ORDER BY m.created_at",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(Json(members))
 }

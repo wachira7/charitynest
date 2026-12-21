@@ -292,3 +292,47 @@ async fn orgs_cannot_unsuspend_or_delete_themselves(pool: PgPool) {
         .unwrap_err();
     assert_eq!(db_error(err).0, "42501", "expected permission denied");
 }
+
+#[sqlx::test]
+async fn memberships_only_change_role_and_invitations_never_change(pool: PgPool) {
+    let s = seed(&pool).await;
+
+    // Moving Alice's admin membership over to Bob (or to another organisation) is refused.
+    for sql in [
+        "UPDATE memberships SET user_id = $1",
+        "UPDATE memberships SET tenant_id = $1",
+    ] {
+        let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+        let target = if sql.contains("user_id") {
+            s.bob
+        } else {
+            s.tenant_b
+        };
+        let err = sqlx::query(sql)
+            .bind(target)
+            .execute(&mut *tx)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            db_error(err).0,
+            "42501",
+            "{sql}: expected permission denied"
+        );
+    }
+
+    // Invitations can't be edited in tenant context (accepting runs in system context).
+    sqlx::query(
+        "INSERT INTO invitations (tenant_id, email, role, token_hash, expires_at)
+         VALUES ($1, 'carol@example.org', 'member', '\\x01', now() + interval '1 day')",
+    )
+    .bind(s.tenant_a)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+    let err = sqlx::query("UPDATE invitations SET role = 'admin'")
+        .execute(&mut *tx)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501", "expected permission denied");
+}

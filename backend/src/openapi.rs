@@ -7,7 +7,7 @@ use utoipa::{
     openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
 };
 
-use crate::routes::{auth, health, invitations, orgs, password_reset};
+use crate::routes::{auth, health, invitations, members, orgs, password_reset};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -23,7 +23,9 @@ use crate::routes::{auth, health, invitations, orgs, password_reset};
         password_reset::reset_password,
         orgs::create_org,
         orgs::get_org,
-        orgs::list_members,
+        members::list_members,
+        members::change_role,
+        members::remove_member,
         invitations::create_invitation,
         invitations::list_invitations,
         invitations::cancel_invitation,
@@ -34,7 +36,8 @@ use crate::routes::{auth, health, invitations, orgs, password_reset};
     tags(
         (name = "health", description = "Liveness and readiness"),
         (name = "auth", description = "Accounts and sessions"),
-        (name = "organisations", description = "Organisations (tenants) and their members"),
+        (name = "organisations", description = "Organisations (tenants)"),
+        (name = "members", description = "Members of an organisation and their roles"),
         (name = "invitations", description = "Inviting people to join an organisation"),
     )
 )]

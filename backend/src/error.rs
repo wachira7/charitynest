@@ -94,6 +94,12 @@ impl IntoResponse for AppError {
     }
 }
 
+/// True if a query failed on the named constraint, e.g. the `tenant_has_admin` trigger.
+pub fn is_constraint_violation(err: &sqlx::Error, constraint: &str) -> bool {
+    err.as_database_error()
+        .is_some_and(|db| db.constraint() == Some(constraint))
+}
+
 /// True if a query failed because of a UNIQUE constraint (e.g. duplicate email).
 pub fn is_unique_violation(err: &sqlx::Error) -> bool {
     err.as_database_error()
