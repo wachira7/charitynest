@@ -63,6 +63,7 @@ cargo test --test members         # list members, change roles, remove, leave
 cargo test --test settings        # currency, rename, approval threshold
 cargo test --test audit_log       # what's recorded, who can read it, paging
 cargo test --test funders         # add, edit, archive funders
+cargo test --test transactions    # record, approve, reverse, crypto, summary
 cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
@@ -134,6 +135,26 @@ dues, fundraising). Every organisation starts with an internal **Own funds** fun
 `/orgs/{org_id}/funders`: admins and treasurers add and edit (`PATCH`, where `null`
 clears email, phone or notes); secretaries can view. Funders are archived
 (`{"archived": true}`), never deleted, because transactions refer to them.
+
+## Transactions
+
+`POST /orgs/{org_id}/transactions` (admins and treasurers) records income or an
+expense: `amount` in the smallest unit of the organisation's currency, the date, an
+optional funder, a payment method and a description. Money sent in another
+currency or as crypto also keeps `original_amount` (a string, exact to 18 decimal
+places, e.g. `"0.25"` ETH) and `original_currency`.
+
+- Above the approval threshold a transaction is `pending` until another admin or
+  treasurer calls `.../approve` or `.../reject` (with a reason). The recorder or an
+  admin can `.../withdraw` it. Otherwise it's `approved` at once.
+- Approved transactions never change, not even for the table owner. Fix a mistake
+  with `.../reverse`: a new entry that cancels the original in every total.
+- `GET /orgs/{org_id}/summary?from=&to=` gives approved income, expenses, balance,
+  pending totals and per-funder totals. Secretaries can read all of this.
+
+The database enforces the rules itself (see `tests/tenancy.rs`): nobody approves
+their own transaction (`four_eyes`), decisions record who made them, and a
+transaction can't point at another organisation's funder (composite foreign key).
 
 ## Audit log
 

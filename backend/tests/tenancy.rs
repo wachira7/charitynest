@@ -445,3 +445,125 @@ async fn funders_cannot_be_deleted_or_moved(pool: PgPool) {
         );
     }
 }
+
+/// Inserts a transaction straight into the database (system context).
+async fn insert_transaction(
+    pool: &PgPool,
+    tenant: Uuid,
+    recorder: Uuid,
+    funder: Option<Uuid>,
+    needs_approval: bool,
+    status: &str,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO transactions (tenant_id, direction, amount, currency, occurred_on, funder_id,
+                                   method, description, needs_approval, status, recorded_by)
+         VALUES ($1, 'income', 100, 'KES', '2026-12-20', $2, 'cash', 'test', $3,
+                 $4::transaction_status, $5)
+         RETURNING id",
+    )
+    .bind(tenant)
+    .bind(funder)
+    .bind(needs_approval)
+    .bind(status)
+    .bind(recorder)
+    .fetch_one(pool)
+    .await
+}
+
+#[sqlx::test]
+async fn approved_transactions_never_change(pool: PgPool) {
+    let s = seed(&pool).await;
+    let id = insert_transaction(&pool, s.tenant_a, s.alice, None, false, "approved")
+        .await
+        .unwrap();
+
+    // Not through the app role...
+    for sql in [
+        "UPDATE transactions SET status = 'withdrawn' WHERE id = $1",
+        "UPDATE transactions SET amount = 1 WHERE id = $1",
+        "DELETE FROM transactions WHERE id = $1",
+    ] {
+        let mut tx = begin_tenant_tx(&pool, s.tenant_a, s.alice).await.unwrap();
+        let err = sqlx::query(sql)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            db_error(err).0,
+            "42501",
+            "{sql}: expected permission denied"
+        );
+    }
+    // ...and not even by the table owner.
+    let err = sqlx::query("UPDATE transactions SET review_note = 'edited' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(db_error(err).0, "42501");
+}
+
+#[sqlx::test]
+async fn nobody_approves_their_own_transaction(pool: PgPool) {
+    let s = seed(&pool).await;
+    let id = insert_transaction(&pool, s.tenant_a, s.alice, None, true, "pending")
+        .await
+        .unwrap();
+
+    let err = sqlx::query(
+        "UPDATE transactions SET status = 'approved', reviewed_by = $2, reviewed_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(s.alice)
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert_eq!(db_error(err), ("23514".into(), Some("four_eyes".into())));
+
+    // Approving without saying who is refused too.
+    let err = sqlx::query("UPDATE transactions SET status = 'approved' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        db_error(err),
+        ("23514".into(), Some("decisions_are_signed".into()))
+    );
+
+    // A transaction that needs approval can't start out approved.
+    let err = insert_transaction(&pool, s.tenant_a, s.alice, None, false, "pending")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        db_error(err).1.as_deref(),
+        Some("approved_unless_approval_needed")
+    );
+}
+
+#[sqlx::test]
+async fn transactions_cannot_point_at_another_organisations_funder(pool: PgPool) {
+    let s = seed(&pool).await;
+    let their_funder: Uuid = sqlx::query_scalar("SELECT id FROM funders WHERE tenant_id = $1")
+        .bind(s.tenant_b)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // Even in system context, where Row-Level Security doesn't apply: the composite
+    // foreign key (tenant_id, funder_id) is what refuses it.
+    let err = insert_transaction(
+        &pool,
+        s.tenant_a,
+        s.alice,
+        Some(their_funder),
+        false,
+        "approved",
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(db_error(err).0, "23503", "expected foreign-key violation");
+}
