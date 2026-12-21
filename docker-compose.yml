@@ -1,0 +1,49 @@
+# Local development stack.
+#   docker compose up -d postgres mailpit   -> database + email inbox (run the API with `cargo run`)
+#   docker compose up --build               -> everything in containers
+#
+# Mailpit catches every email the API sends: open http://localhost:8025 to read them.
+
+services:
+  postgres:
+    # Postgres with the pgvector extension preinstalled (needed later for RAG).
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: charitynest
+      POSTGRES_PASSWORD: charitynest
+      POSTGRES_DB: charitynest
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U charitynest -d charitynest"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    # Fake SMTP server with a web inbox; nothing is delivered to real addresses.
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"   # SMTP (the API sends here)
+      - "8025:8025"   # web inbox: http://localhost:8025
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://charitynest:charitynest@postgres:5432/charitynest
+      BIND_ADDR: 0.0.0.0:8080
+      RUST_LOG: info
+      APP_URL: http://localhost:3000
+      SMTP_URL: smtp://mailpit:1025
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+volumes:
+  pgdata:

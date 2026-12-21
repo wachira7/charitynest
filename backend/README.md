@@ -1,1 +1,100 @@
-# backend
+# CharityNest API (Rust)
+
+Axum + Tokio + SQLx on PostgreSQL.
+
+## Layout
+
+```
+src/
+  main.rs         boot: config, logging, DB pool, migrations, serve
+  lib.rs          app(): routes + middleware (shared with tests)
+  config.rs       env config
+  error.rs        AppError -> JSON error responses
+  state.rs        AppState (DB pool) shared by handlers
+  db.rs           begin_tenant_tx(): tenant-scoped transaction (Row-Level Security)
+  roles.rs        PlatformRole, TenantRole and what each role may do
+  auth/           passwords (argon2 + breach check), sessions, client IP, extractors
+  email.rs        outgoing email (SMTP / log / in-memory for tests)
+  rate_limit.rs   Postgres-backed rate limits (login, sign-up, password reset)
+  maintenance.rs  hourly clean-up of expired sessions, reset links, rate-limit rows
+  validate.rs     request input validation
+  openapi.rs      OpenAPI document (Swagger UI at /docs)
+  routes/         one module per feature, each exposing router()
+migrations/       SQL migrations, applied automatically at startup
+tests/            integration tests (in-memory requests, no open port)
+```
+
+## Run locally
+
+```bash
+docker compose up -d postgres mailpit   # from the repo root
+cp .env.example .env
+cargo run                               # http://localhost:8080/docs  (Swagger UI)
+```
+
+Emails the API sends (password reset, later invitations) land in Mailpit's inbox at
+http://localhost:8025. Nothing is delivered to real addresses.
+
+In Swagger UI: call `POST /auth/register` or `POST /auth/login`, copy the `token`,
+click **Authorize**, paste it, and the protected endpoints work. The same spec is at
+`/openapi.json`; Bruno and Postman can import it as a collection.
+
+## Checks
+
+```bash
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test                        # everything; needs Postgres (docker compose up -d postgres)
+```
+
+### Testing one module
+
+Integration tests live in `tests/`, one file per module, with shared helpers in
+`tests/common/mod.rs`:
+
+```bash
+cargo test --test health          # GET /health, /health/ready     (no DB needed)
+cargo test --test docs            # /openapi.json, Swagger UI      (no DB needed)
+cargo test --test auth            # register, login, logout, me, rate limits, breach check
+cargo test --test password_reset  # forgot / reset password
+cargo test --test maintenance     # clean-up of expired rows
+cargo test --test orgs            # organisations and members
+cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
+cargo test --lib                  # unit tests: roles, validation
+cargo test --test auth login      # only tests in auth whose name contains "login"
+```
+
+A new module gets a new file `tests/<module>.rs` starting with `mod common;`.
+
+## Passwords and login protection
+
+- **Password rule:** 10 to 128 characters, anything allowed, no complexity rules
+  (NIST SP 800-63B). Passwords found in known data breaches are rejected, checked
+  with the Have I Been Pwned range API (only 5 characters of the SHA-1 hash leave
+  the server). If that API is down, the check is skipped and a warning is logged.
+- **Rate limits** (429 with a `Retry-After` header):
+
+  | What | Limit |
+  |---|---|
+  | Failed logins, per account + IP | 5 per 15 min |
+  | Failed logins, per IP | 50 per 15 min |
+  | Sign-ups, per IP | 20 per hour |
+  | Password-reset requests, per email / per IP | 3 / 20 per hour |
+
+  Locked yourself out while testing? `docker compose exec postgres psql -U charitynest
+  -d charitynest -c "DELETE FROM rate_limit_events"`.
+- **Password reset:** `POST /auth/password/forgot` emails a one-time link (valid 1 hour);
+  `POST /auth/password/reset` sets the new password and logs out every session.
+
+## Multitenancy
+
+Shared tables with a `tenant_id` column, isolated by PostgreSQL Row-Level Security.
+Handlers that act inside an organisation use `db::begin_tenant_tx(pool, tenant_id, user_id)`:
+the transaction switches to the `charitynest_app` role and sets the current tenant, so
+Postgres hides every other organisation's rows. `tests/tenancy.rs` proves this.
+
+Only sign-up, login, invitation acceptance and platform-admin operations use the
+pool directly (no RLS).
+
+New migration: `cargo install sqlx-cli --no-default-features --features rustls,postgres`
+once, then `sqlx migrate add <name>`.
