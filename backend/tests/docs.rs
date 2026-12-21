@@ -21,6 +21,7 @@ async fn openapi_document_lists_the_endpoints() {
         "/orgs",
         "/orgs/{org_id}",
         "/orgs/{org_id}/members",
+        "/orgs/{org_id}/members/{user_id}",
         "/orgs/{org_id}/invitations",
         "/orgs/{org_id}/invitations/{invitation_id}",
         "/invitations/preview",
