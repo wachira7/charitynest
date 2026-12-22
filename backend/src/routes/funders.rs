@@ -3,6 +3,8 @@
 //! fundraising). Every organisation starts with an "Own funds" funder.
 //!
 //! Funders are archived rather than deleted, because transactions refer to them.
+//! Each funder shows how much of its money is still `available`; an expense can't
+//! be more than that.
 //! Admins and treasurers manage funders; secretaries can see them too.
 
 use axum::{
@@ -29,6 +31,15 @@ use crate::{
 };
 
 const NOTES_MAX: usize = 2000;
+
+/// The columns of a `Funder`. A macro, not a `const`, so `concat!` can join it to
+/// the rest of a query at compile time (SQLx only accepts fixed SQL strings).
+macro_rules! funder_columns {
+    () => {
+        "id, name, kind, email, phone, notes, archived_at IS NOT NULL AS archived,
+         available_funds(tenant_id, id) AS available, created_at"
+    };
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -69,6 +80,11 @@ pub struct Funder {
     /// Archived funders are hidden from the default list and can't receive new
     /// transactions; their history stays.
     pub archived: bool,
+    /// What's left to spend from this funder's money, in the organisation
+    /// currency's smallest unit: approved income minus approved and pending
+    /// expenses. An expense bigger than this is refused.
+    #[schema(example = 2300000)]
+    pub available: i64,
     pub created_at: DateTime<Utc>,
 }
 
@@ -120,13 +136,13 @@ async fn fetch_funder(
     for_update: bool,
 ) -> Result<Funder, AppError> {
     let sql = if for_update {
-        "SELECT id, name, kind, email, phone, notes, archived_at IS NOT NULL AS archived,
-                created_at
-         FROM funders WHERE id = $1 FOR UPDATE"
+        concat!(
+            "SELECT ",
+            funder_columns!(),
+            " FROM funders WHERE id = $1 FOR UPDATE"
+        )
     } else {
-        "SELECT id, name, kind, email, phone, notes, archived_at IS NOT NULL AS archived,
-                created_at
-         FROM funders WHERE id = $1"
+        concat!("SELECT ", funder_columns!(), " FROM funders WHERE id = $1")
     };
     sqlx::query_as(sql)
         .bind(funder_id)
@@ -154,13 +170,13 @@ pub async fn list_funders(
 ) -> Result<Json<Vec<Funder>>, AppError> {
     member.require(Action::ViewFinances)?;
     let mut tx = member.begin(&state.db).await?;
-    let funders: Vec<Funder> = sqlx::query_as(
-        "SELECT id, name, kind, email, phone, notes, archived_at IS NOT NULL AS archived,
-                created_at
-         FROM funders
-         WHERE $1 OR archived_at IS NULL
-         ORDER BY lower(name), created_at",
-    )
+    let funders: Vec<Funder> = sqlx::query_as(concat!(
+        "SELECT ",
+        funder_columns!(),
+        " FROM funders
+          WHERE $1 OR archived_at IS NULL
+          ORDER BY lower(name), created_at"
+    ))
     .bind(params.include_archived.unwrap_or(false))
     .fetch_all(&mut *tx)
     .await?;
@@ -195,12 +211,12 @@ pub async fn create_funder(
     let notes = validate::optional_text(req.notes.as_deref(), "notes", NOTES_MAX)?;
 
     let mut tx = member.begin(&state.db).await?;
-    let funder: Funder = sqlx::query_as(
+    let funder: Funder = sqlx::query_as(concat!(
         "INSERT INTO funders (tenant_id, name, kind, email, phone, notes, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING id, name, kind, email, phone, notes, archived_at IS NOT NULL AS archived,
-                   created_at",
-    )
+         RETURNING ",
+        funder_columns!()
+    ))
     .bind(member.tenant_id)
     .bind(&name)
     .bind(req.kind)

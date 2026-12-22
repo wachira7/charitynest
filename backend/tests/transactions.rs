@@ -541,7 +541,8 @@ async fn transaction_input_is_validated(pool: PgPool) {
         assert_eq!(status, expected, "{extra}: {body}");
     }
 
-    // Expenses can name a payee.
+    // Expenses can name a payee (after money has come in to pay for them).
+    org.income(&org.tess, 50_000).await;
     let expense = json!({ "direction": "expense", "amount": 50_000, "occurred_on": "2026-12-20", "method": "cash", "description": "Cement", "payee": "Nakuru Hardware" });
     let (status, t) = org.record(&org.tess, expense).await;
     assert_eq!(status, StatusCode::CREATED);
@@ -595,11 +596,13 @@ async fn who_can_see_and_record(pool: PgPool) {
 async fn listing_filters_and_pages(pool: PgPool) {
     let org = setup(pool).await;
     org.set_threshold(json!(1_000)).await;
-    for amount in [100, 200, 5_000, 300] {
+    let offering = json!({ "direction": "income", "amount": 100, "occurred_on": "2026-12-20", "method": "cash", "description": "Offering", "funder_id": org.own_funds });
+    assert_eq!(org.record(&org.tess, offering).await.0, StatusCode::CREATED);
+    for amount in [200, 5_000, 300] {
         org.income(&org.tess, amount).await;
     }
     let expense = json!({ "direction": "expense", "amount": 50, "occurred_on": "2026-12-20", "method": "cash", "description": "Candles", "funder_id": org.own_funds });
-    org.record(&org.tess, expense).await;
+    assert_eq!(org.record(&org.tess, expense).await.0, StatusCode::CREATED);
 
     let amounts = |list: &Value| {
         list.as_array()
@@ -617,7 +620,7 @@ async fn listing_filters_and_pages(pool: PgPool) {
     assert_eq!(amounts(&org.list("?direction=expense").await), [50]);
     assert_eq!(
         amounts(&org.list(&format!("?funder_id={}", org.own_funds)).await),
-        [50]
+        [50, 100]
     );
 
     let page1 = org.list("?limit=2").await;
@@ -732,4 +735,172 @@ async fn transactions_are_audited(pool: PgPool) {
     assert_eq!(entries[1]["action"], "transaction_recorded");
     assert_eq!(entries[1]["details"]["amount"], 100);
     assert_eq!(entries[1]["details"]["status"], "pending");
+}
+
+/// Records an expense from `funder` (None: money not linked to a funder).
+fn expense(amount: i64, funder: Option<&str>) -> Value {
+    json!({
+        "direction": "expense", "amount": amount, "occurred_on": "2026-12-21",
+        "method": "mobile_money", "description": "Medicine", "payee": "Nakuru Pharmacy",
+        "funder_id": funder
+    })
+}
+
+impl Org {
+    async fn available(&self, funder_id: &str) -> i64 {
+        let uri = format!("/orgs/{}/funders/{funder_id}", self.id);
+        let (status, funder) = get(&self.app, &uri, Some(&self.alice)).await;
+        assert_eq!(status, StatusCode::OK, "{funder}");
+        funder["available"].as_i64().unwrap()
+    }
+}
+
+#[sqlx::test]
+async fn expenses_cannot_overspend_a_funder(pool: PgPool) {
+    let org = setup(pool).await;
+    let (_, wanjiru) = post(
+        &org.app,
+        &format!("/orgs/{}/funders", org.id),
+        Some(&org.alice),
+        Some(json!({ "name": "Wanjiru Foundation", "kind": "organisation" })),
+    )
+    .await;
+    let wanjiru = wanjiru["id"].as_str().unwrap();
+    assert_eq!(org.available(wanjiru).await, 0);
+
+    // Nothing has come in from Wanjiru yet.
+    let (status, body) = org.record(&org.tess, expense(500_000, Some(wanjiru))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "Wanjiru Foundation has KES 0.00 available; this expense is KES 5,000.00. \
+         Record the income first, or choose the funder whose money paid for it"
+    );
+
+    let grant = json!({ "direction": "income", "amount": 2_800_000, "occurred_on": "2026-12-21", "method": "bank", "description": "Grant", "funder_id": wanjiru });
+    assert_eq!(org.record(&org.tess, grant).await.0, StatusCode::CREATED);
+    let (status, spent) = org.record(&org.tess, expense(500_000, Some(wanjiru))).await;
+    assert_eq!(status, StatusCode::CREATED, "{spent}");
+    assert_eq!(org.available(wanjiru).await, 2_300_000);
+
+    // One cent too much is refused; exactly what's left is fine.
+    let (status, body) = org
+        .record(&org.tess, expense(2_300_001, Some(wanjiru)))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        body["error"].as_str().unwrap().starts_with(
+            "Wanjiru Foundation has KES 23,000.00 available; this expense is KES 23,000.01."
+        ),
+        "{body}"
+    );
+    // Other pots are separate: Own funds and unlinked money are both empty.
+    for funder in [Some(org.own_funds.as_str()), None] {
+        let (status, body) = org.record(&org.tess, expense(100, funder)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    }
+    let (_, last) = org
+        .record(&org.tess, expense(2_300_000, Some(wanjiru)))
+        .await;
+    assert_eq!(last["status"], "approved");
+    assert_eq!(org.available(wanjiru).await, 0);
+
+    // Reversing an expense puts the money back.
+    let (status, _) = org
+        .act(
+            &org.tess,
+            &spent["id"],
+            "reverse",
+            json!({ "reason": "Refunded" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(org.available(wanjiru).await, 500_000);
+
+    // The list shows it too.
+    let (_, funders) = get(
+        &org.app,
+        &format!("/orgs/{}/funders", org.id),
+        Some(&org.sam),
+    )
+    .await;
+    let listed = funders
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == wanjiru)
+        .unwrap();
+    assert_eq!(listed["available"], 500_000);
+}
+
+#[sqlx::test]
+async fn pending_expenses_reserve_money_and_approval_checks_again(pool: PgPool) {
+    let org = setup(pool).await;
+    let gift = org.income(&org.tess, 10_000).await; // approved: no threshold yet
+    org.set_threshold(json!(1_000)).await;
+
+    // Pending income doesn't count until it's approved.
+    org.income(&org.tess, 50_000).await;
+
+    // A pending expense holds its money, so a second one can't promise it again.
+    let (_, first) = org.record(&org.tess, expense(6_000, None)).await;
+    assert_eq!(first["status"], "pending");
+    let (status, body) = org.record(&org.tess, expense(6_000, None)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Money not linked to a funder has KES 40.00 available"),
+        "{body}"
+    );
+
+    // Withdrawing the first frees the money.
+    assert_eq!(
+        org.act(&org.tess, &first["id"], "withdraw", json!({}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, second) = org.record(&org.tess, expense(6_000, None)).await;
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+
+    // The gift turns out to be a mistake and is reversed (corrections are always
+    // allowed). Now the pending expense can't be approved.
+    let (_, reversal) = org
+        .act(
+            &org.tess,
+            &gift["id"],
+            "reverse",
+            json!({ "reason": "Recorded twice" }),
+        )
+        .await;
+    assert_eq!(
+        org.act(&org.alice, &reversal["id"], "approve", json!({}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let (status, body) = org
+        .act(&org.alice, &second["id"], "approve", json!({}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().starts_with(
+            "Money not linked to a funder has KES 0.00 available; this expense is KES 60.00."
+        ),
+        "{body}"
+    );
+    // It can still be rejected.
+    assert_eq!(
+        org.act(
+            &org.alice,
+            &second["id"],
+            "reject",
+            json!({ "note": "No money" })
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
 }
