@@ -30,6 +30,7 @@ use uuid::Uuid;
 use crate::{
     audit::{self, AuditAction},
     auth::OrgMember,
+    currency,
     error::{AppError, ErrorBody},
     json::Json,
     query::Query,
@@ -391,10 +392,69 @@ async fn insert_transaction(
     fetch_transaction(conn, id).await
 }
 
+/// Refuses an expense bigger than what's left in its pot: the funder's money, or
+/// (no funder) money not linked to any funder. See the `available_funds` SQL function.
+///
+/// `reserved`: the expense is already pending, so `available_funds` has already
+/// subtracted it (when approving).
+async fn ensure_funds_cover(
+    conn: &mut PgConnection,
+    tenant_id: Uuid,
+    funder_id: Option<Uuid>,
+    amount: i64,
+    currency: &str,
+    reserved: bool,
+) -> Result<(), AppError> {
+    // Two expenses from the same pot recorded at the same moment would both see
+    // the same balance. An advisory lock (a named lock Postgres releases at the end
+    // of the transaction) makes the second one wait until the first has finished.
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(
+                    hashtextextended($1::text || '/' || coalesce($2::text, 'none'), 0))",
+    )
+    .bind(tenant_id)
+    .bind(funder_id)
+    .execute(&mut *conn)
+    .await?;
+
+    let available: i64 = sqlx::query_scalar("SELECT available_funds($1, $2)")
+        .bind(tenant_id)
+        .bind(funder_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let available = if reserved {
+        available + amount
+    } else {
+        available
+    };
+    if amount <= available {
+        return Ok(());
+    }
+
+    let pot = match funder_id {
+        Some(id) => {
+            sqlx::query_scalar("SELECT name FROM funders WHERE id = $1")
+                .bind(id)
+                .fetch_one(&mut *conn)
+                .await?
+        }
+        None => "Money not linked to a funder".to_string(),
+    };
+    Err(AppError::Conflict(format!(
+        "{pot} has {} available; this expense is {}. Record the income first, \
+         or choose the funder whose money paid for it",
+        currency::display(available, currency),
+        currency::display(amount, currency),
+    )))
+}
+
 /// Record income or an expense. Admins and treasurers.
 ///
 /// Approved at once, unless the amount is above the organisation's approval
 /// threshold: then it's `pending` until someone else approves it.
+///
+/// An expense can't be more than its funder has left (409); for money not linked
+/// to a funder, the same applies to that pot.
 #[utoipa::path(
     post, path = "/orgs/{org_id}/transactions", tag = "transactions",
     security(("bearer" = [])),
@@ -406,6 +466,7 @@ async fn insert_transaction(
         (status = 401, description = "Not logged in", body = ErrorBody),
         (status = 403, description = "Only admins and treasurers record transactions", body = ErrorBody),
         (status = 404, description = "No such organisation, or not a member", body = ErrorBody),
+        (status = 409, description = "The expense is more than its funder has left", body = ErrorBody),
         (status = 422, description = "Body is valid JSON but the wrong shape (missing field, unknown value)", body = ErrorBody),
     )
 )]
@@ -496,6 +557,18 @@ pub async fn record_transaction(
                 "this funder is archived; restore it first".into(),
             ));
         }
+    }
+
+    if req.direction == Direction::Expense {
+        ensure_funds_cover(
+            &mut tx,
+            member.tenant_id,
+            req.funder_id,
+            req.amount,
+            &currency,
+            false,
+        )
+        .await?;
     }
 
     let transaction = insert_transaction(
@@ -600,6 +673,18 @@ enum Decision {
 }
 
 /// Approve, reject or withdraw a pending transaction.
+/// The parts of a transaction `decide` needs, read with the row locked.
+#[derive(sqlx::FromRow)]
+struct PendingRow {
+    recorded_by: Uuid,
+    status: Status,
+    direction: Direction,
+    amount: i64,
+    currency: String,
+    funder_id: Option<Uuid>,
+    is_reversal: bool,
+}
+
 async fn decide(
     state: &AppState,
     member: &OrgMember,
@@ -622,12 +707,20 @@ async fn decide(
 
     let mut tx = member.begin(&state.db).await?;
     // Lock the row: two approvers clicking at once can't both decide it.
-    let (recorded_by, status): (Uuid, Status) =
-        sqlx::query_as("SELECT recorded_by, status FROM transactions WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(AppError::NotFound)?;
+    let pending: PendingRow = sqlx::query_as(
+        "SELECT recorded_by, status, direction, amount, currency, funder_id,
+                reverses_id IS NOT NULL AS is_reversal
+         FROM transactions WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::NotFound)?;
+    let PendingRow {
+        recorded_by,
+        status,
+        ..
+    } = pending;
 
     if status != Status::Pending {
         return Err(AppError::Conflict(format!(
@@ -651,6 +744,23 @@ async fn decide(
         }
         Decision::Withdraw => (Status::Withdrawn, AuditAction::TransactionWithdrawn),
     };
+
+    // Money may have gone out of the pot since this was recorded (e.g. an income
+    // reversal), so check again before it's spent.
+    if new_status == Status::Approved
+        && pending.direction == Direction::Expense
+        && !pending.is_reversal
+    {
+        ensure_funds_cover(
+            &mut tx,
+            member.tenant_id,
+            pending.funder_id,
+            pending.amount,
+            &pending.currency,
+            true,
+        )
+        .await?;
+    }
 
     sqlx::query(
         "UPDATE transactions
@@ -689,7 +799,7 @@ async fn decide(
         (status = 200, description = "Approved", body = Transaction),
         (status = 403, description = "Not an approver, or you recorded it", body = ErrorBody),
         (status = 404, description = "No such transaction in this organisation", body = ErrorBody),
-        (status = 409, description = "Not pending", body = ErrorBody),
+        (status = 409, description = "Not pending, or an expense its funder can no longer cover", body = ErrorBody),
     )
 )]
 pub async fn approve_transaction(

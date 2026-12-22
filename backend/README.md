@@ -63,7 +63,7 @@ cargo test --test members         # list members, change roles, remove, leave
 cargo test --test settings        # currency, rename, approval threshold
 cargo test --test audit_log       # what's recorded, who can read it, paging
 cargo test --test funders         # add, edit, archive funders
-cargo test --test transactions    # record, approve, reverse, crypto, summary
+cargo test --test transactions    # record, approve, reverse, crypto, summary, overspending
 cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
@@ -151,6 +151,11 @@ places, e.g. `"0.25"` ETH) and `original_currency`.
   with `.../reverse`: a new entry that cancels the original in every total.
 - `GET /orgs/{org_id}/summary?from=&to=` gives approved income, expenses, balance,
   pending totals and per-funder totals. Secretaries can read all of this.
+- **No overspending.** An expense can't be more than its funder has left (409 with
+  the amount available). Money with no funder is its own pot, and so is Own funds:
+  record income into them before spending from them. Pending expenses hold their
+  money until decided, and approving checks again. Reversals are always allowed.
+  Each funder shows its `available` amount.
 
 The database enforces the rules itself (see `tests/tenancy.rs`): nobody approves
 their own transaction (`four_eyes`), decisions record who made them, and a
