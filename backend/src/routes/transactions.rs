@@ -27,10 +27,14 @@ use sqlx::PgConnection;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+// The submodule lives in `transactions/notify.rs`, next to this file.
+mod notify;
+
 use crate::{
     audit::{self, AuditAction},
     auth::OrgMember,
     currency,
+    email::Email,
     error::{AppError, ErrorBody},
     json::Json,
     query::Query,
@@ -452,6 +456,7 @@ async fn ensure_funds_cover(
 ///
 /// Approved at once, unless the amount is above the organisation's approval
 /// threshold: then it's `pending` until someone else approves it.
+/// The other admins and treasurers are emailed a link to decide.
 ///
 /// An expense can't be more than its funder has left (409); for money not linked
 /// to a funder, the same applies to that pot.
@@ -459,7 +464,41 @@ async fn ensure_funds_cover(
     post, path = "/orgs/{org_id}/transactions", tag = "transactions",
     security(("bearer" = [])),
     params(("org_id" = Uuid, Path, description = "Organisation id")),
-    request_body = RecordTransactionRequest,
+    request_body(
+        content = RecordTransactionRequest,
+        description = "Pick an example, then add `funder_id` from `GET /orgs/{org_id}/funders` \
+                       (leave it out for money not linked to a funder).",
+        examples(
+            ("1-income" = (summary = "Income (KES)", value = json!({
+                "direction": "income",
+                "amount": 250000,
+                "occurred_on": "2026-12-20",
+                "method": "mobile_money",
+                "reference": "SLK4H7Q2XP",
+                "description": "Sunday offering"
+            }))),
+            ("2-expense" = (summary = "Expense (KES)", value = json!({
+                "direction": "expense",
+                "amount": 1500000,
+                "occurred_on": "2026-12-20",
+                "payee": "Nakuru Hardware Ltd",
+                "method": "bank",
+                "reference": "INV-0042",
+                "description": "Cement for the classroom block"
+            }))),
+            ("3-crypto" = (summary = "Crypto donation (ETH)", value = json!({
+                "direction": "income",
+                "amount": 9500000,
+                "occurred_on": "2026-12-20",
+                "method": "crypto",
+                "reference": "0x5c50…(transaction hash)",
+                "description": "Donation in ETH",
+                "original_amount": "0.25",
+                "original_currency": "ETH",
+                "fx_rate": "380000"
+            }))),
+        )
+    ),
     responses(
         (status = 201, description = "Recorded (approved, or pending approval)", body = Transaction),
         (status = 400, description = "Invalid input", body = ErrorBody),
@@ -590,7 +629,9 @@ pub async fn record_transaction(
         },
     )
     .await?;
+    let emails = notify::pending(&mut tx, &member, &transaction, &state.settings.app_url).await?;
     tx.commit().await?;
+    send_all(&state, emails);
 
     Ok((StatusCode::CREATED, Json(transaction)))
 }
@@ -782,8 +823,18 @@ async fn decide(
     )
     .await?;
     let transaction = fetch_transaction(&mut tx, id).await?;
+    let email = notify::decided(&mut tx, member, &transaction, &state.settings.app_url).await?;
     tx.commit().await?;
+    // `Option` is iterable (zero or one item), so it can be passed as a list.
+    send_all(state, email);
     Ok(Json(transaction))
+}
+
+/// Sends emails in the background, after the database transaction has committed.
+fn send_all(state: &AppState, emails: impl IntoIterator<Item = Email>) {
+    for email in emails {
+        state.mailer.send_in_background(email);
+    }
 }
 
 /// Approve a pending transaction. Admins and treasurers, not the person who recorded it.
@@ -938,7 +989,9 @@ pub async fn reverse_transaction(
         },
     )
     .await?;
+    let emails = notify::pending(&mut tx, &member, &reversal, &state.settings.app_url).await?;
     tx.commit().await?;
+    send_all(&state, emails);
 
     Ok((StatusCode::CREATED, Json(reversal)))
 }

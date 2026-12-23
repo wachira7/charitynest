@@ -64,6 +64,7 @@ cargo test --test settings        # currency, rename, approval threshold
 cargo test --test audit_log       # what's recorded, who can read it, paging
 cargo test --test funders         # add, edit, archive funders
 cargo test --test transactions    # record, approve, reverse, crypto, summary, overspending
+cargo test --test notifications   # emails to approvers and recorders
 cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
@@ -156,6 +157,12 @@ places, e.g. `"0.25"` ETH) and `original_currency`.
   record income into them before spending from them. Pending expenses hold their
   money until decided, and approving checks again. Reversals are always allowed.
   Each funder shows its `available` amount.
+
+**Emails.** When a transaction goes `pending`, every other admin and treasurer gets
+an email with its details and a link to decide. When it's approved or rejected,
+whoever recorded it is told (with the reason, if rejected). Emails are sent after
+the change is saved, in the background, so a mail problem never fails a request.
+Locally they arrive in Mailpit (http://localhost:8025).
 
 The database enforces the rules itself (see `tests/tenancy.rs`): nobody approves
 their own transaction (`four_eyes`), decisions record who made them, and a
