@@ -4,6 +4,7 @@
 //! - [`AuthUser`]: any signed-in user (401 otherwise).
 //! - [`OrgMember`]: a signed-in member of the organisation in the URL's `{org_id}`
 //!   (404 otherwise, so outsiders can't even tell whether the organisation exists).
+//! - [`PlatformStaff`]: a signed-in user with a platform role (403 otherwise).
 
 use std::collections::HashMap;
 
@@ -100,11 +101,10 @@ impl FromRequestParts<AppState> for OrgMember {
             .and_then(|id| id.parse().ok())
             .ok_or(AppError::NotFound)?;
 
-        // Suspended organisations are closed to their members.
-        let role: TenantRole = sqlx::query_scalar(
-            "SELECT m.role
-             FROM memberships m JOIN tenants t ON t.id = m.tenant_id
-             WHERE m.tenant_id = $1 AND m.user_id = $2 AND t.suspended_at IS NULL",
+        let (role, name, suspension_reason): (TenantRole, String, Option<String>) = sqlx::query_as(
+            "SELECT m.role, t.name, t.suspension_reason
+                 FROM memberships m JOIN tenants t ON t.id = m.tenant_id
+                 WHERE m.tenant_id = $1 AND m.user_id = $2",
         )
         .bind(tenant_id)
         .bind(user.id)
@@ -112,10 +112,54 @@ impl FromRequestParts<AppState> for OrgMember {
         .await?
         .ok_or(AppError::NotFound)?;
 
+        // Suspended organisations are closed to their members. They're told why;
+        // outsiders still get 404 above.
+        if let Some(reason) = suspension_reason {
+            return Err(AppError::ForbiddenBecause(format!(
+                "{name} is suspended: {reason}. Contact CharityNest support"
+            )));
+        }
+
         Ok(OrgMember {
             tenant_id,
             user,
             role,
         })
+    }
+}
+
+/// A signed-in member of CharityNest's own staff: a super admin or platform admin.
+///
+/// The role is read from the database on every request (in [`AuthUser`]), so
+/// removing someone's platform role takes effect at once, even mid-session.
+#[derive(Debug, Clone)]
+pub struct PlatformStaff {
+    pub user: AuthUser,
+    pub role: PlatformRole,
+}
+
+impl PlatformStaff {
+    /// Fails with 403 unless this is the super admin.
+    pub fn require_super_admin(&self) -> Result<(), AppError> {
+        if self.role == PlatformRole::SuperAdmin {
+            Ok(())
+        } else {
+            Err(AppError::ForbiddenBecause(
+                "only the super admin can do this".into(),
+            ))
+        }
+    }
+}
+
+impl FromRequestParts<AppState> for PlatformStaff {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        // `let ... else`: take the role out of the Option, or leave with 403.
+        let Some(role) = user.platform_role else {
+            return Err(AppError::Forbidden);
+        };
+        Ok(PlatformStaff { user, role })
     }
 }

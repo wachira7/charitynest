@@ -9,6 +9,7 @@ pub mod invitations;
 pub mod members;
 pub mod orgs;
 pub mod password_reset;
+pub mod platform;
 pub mod transactions;
 
 use axum::Router;
@@ -26,4 +27,5 @@ pub fn router() -> Router<AppState> {
         .merge(audit_log::router())
         .merge(funders::router())
         .merge(transactions::router())
+        .merge(platform::router())
 }
