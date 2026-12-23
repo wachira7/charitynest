@@ -8,7 +8,8 @@ use utoipa::{
 };
 
 use crate::routes::{
-    audit_log, auth, funders, health, invitations, members, orgs, password_reset, transactions,
+    audit_log, auth, funders, health, invitations, members, orgs, password_reset, platform,
+    transactions,
 };
 
 #[derive(OpenApi)]
@@ -49,6 +50,15 @@ use crate::routes::{
         invitations::cancel_invitation,
         invitations::preview_invitation,
         invitations::accept_invitation,
+        platform::stats,
+        platform::list_orgs,
+        platform::get_org,
+        platform::suspend_org,
+        platform::restore_org,
+        platform::list_staff,
+        platform::add_staff,
+        platform::remove_staff,
+        platform::platform_audit_log,
     ),
     modifiers(&BearerAuth),
     tags(
@@ -59,6 +69,7 @@ use crate::routes::{
         (name = "funders", description = "Who the organisation's money comes from"),
         (name = "transactions", description = "Money in and out, approvals and totals"),
         (name = "invitations", description = "Inviting people to join an organisation"),
+        (name = "platform", description = "CharityNest staff: organisations, suspensions, staff"),
     )
 )]
 pub struct ApiDoc;
