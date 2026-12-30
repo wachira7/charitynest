@@ -406,7 +406,7 @@ pub async fn accept_invitation(
     .await?;
 
     let org: MyOrg = sqlx::query_as(
-        "SELECT t.id, t.name, t.slug, t.kind, m.role
+        "SELECT t.id, t.name, t.slug, t.kind, m.role, t.suspended_at IS NOT NULL AS suspended
          FROM tenants t JOIN memberships m ON m.tenant_id = t.id
          WHERE t.id = $1 AND m.user_id = $2",
     )

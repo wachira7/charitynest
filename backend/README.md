@@ -65,6 +65,7 @@ cargo test --test audit_log       # what's recorded, who can read it, paging
 cargo test --test funders         # add, edit, archive funders
 cargo test --test transactions    # record, approve, reverse, crypto, summary, overspending
 cargo test --test notifications   # emails to approvers and recorders
+cargo test --test platform        # stats, suspensions, staff, make-super-admin
 cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
@@ -175,6 +176,28 @@ Every change above, plus invitations and member changes, adds an entry to
 (admins and treasurers) returns them newest first, 50 per page; pass the last `id` as
 `?before=` for the next page. The app role can only insert and read entries, and a
 trigger stops even the table owner from editing one.
+
+## Platform administration
+
+CharityNest's own staff work under `/platform/...`. They see **counts, never money**
+(how many organisations, members and transactions, but no amounts, donors or
+descriptions).
+
+- **Super admin** (the owner). Make one from the command line, after registering
+  the account. There's no way to do it over HTTP:
+  ```bash
+  cargo run -- make-super-admin you@example.org
+  ```
+  Then log in again in Swagger. `GET /auth/me` shows `"platform_role": "super_admin"`.
+- **Platform admins** are added and removed by the super admin
+  (`POST /platform/staff` with an existing account's email,
+  `DELETE /platform/staff/{user_id}`). Removal takes effect on their next request.
+- **Both** can see `GET /platform/stats`, list and search organisations
+  (`GET /platform/orgs?q=&status=active|suspended`), open one (admins' contacts,
+  activity), and **suspend** (with a reason) or **restore** it. Suspension emails
+  the organisation's admins, and its members get a 403 that gives the reason. Nothing
+  is deleted. Both events also appear in the organisation's own audit log.
+- `GET /platform/audit-log` lists suspensions, restores and staff changes.
 
 ## Multitenancy
 

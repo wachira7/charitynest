@@ -8,4 +8,4 @@ pub mod pwned;
 pub mod session;
 
 pub use client_ip::ClientIp;
-pub use extract::{AuthUser, OrgMember};
+pub use extract::{AuthUser, OrgMember, PlatformStaff};

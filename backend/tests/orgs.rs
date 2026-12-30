@@ -69,17 +69,30 @@ async fn suspended_org_is_closed_to_members(pool: PgPool) {
     let token = register(&app, "alice@example.org").await;
     let org_id = create_org(&app, &token, "st-mark-parish").await;
 
-    // A platform admin suspends the organisation (system context, straight to the DB).
-    sqlx::query("UPDATE tenants SET suspended_at = now() WHERE id = $1::uuid")
-        .bind(&org_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    // Suspended straight in the database (tests/platform.rs does it through the API).
+    sqlx::query(
+        "UPDATE tenants SET suspended_at = now(), suspension_reason = 'Under review'
+         WHERE id = $1::uuid",
+    )
+    .bind(&org_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
-    let (status, _) = get(&app, &format!("/orgs/{org_id}"), Some(&token)).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Members are told why; the organisation is still listed for them, marked.
+    let (status, body) = get(&app, &format!("/orgs/{org_id}"), Some(&token)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body["error"],
+        "Test Org is suspended: Under review. Contact CharityNest support"
+    );
     let (_, me) = get(&app, "/auth/me", Some(&token)).await;
-    assert_eq!(me["organisations"], json!([]));
+    assert_eq!(me["organisations"][0]["suspended"], true);
+
+    // Outsiders still can't tell it exists.
+    let bob = register(&app, "bob@example.org").await;
+    let (status, _) = get(&app, &format!("/orgs/{org_id}"), Some(&bob)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test]

@@ -75,6 +75,8 @@ pub struct MyOrg {
     pub slug: String,
     pub kind: TenantKind,
     pub role: TenantRole,
+    /// Suspended by CharityNest: listed so you know, but closed until restored.
+    pub suspended: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -244,9 +246,9 @@ pub async fn me(
             .await?;
 
     let organisations: Vec<MyOrg> = sqlx::query_as(
-        "SELECT t.id, t.name, t.slug, t.kind, m.role
+        "SELECT t.id, t.name, t.slug, t.kind, m.role, t.suspended_at IS NOT NULL AS suspended
          FROM memberships m JOIN tenants t ON t.id = m.tenant_id
-         WHERE m.user_id = $1 AND t.suspended_at IS NULL
+         WHERE m.user_id = $1
          ORDER BY t.name",
     )
     .bind(auth.id)

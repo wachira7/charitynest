@@ -1,6 +1,6 @@
 use std::{net::SocketAddr, time::Duration};
 
-use charitynest_api::{app, config::Config, maintenance, state::AppState};
+use charitynest_api::{app, config::Config, maintenance, routes::platform, state::AppState};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
@@ -23,6 +23,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Applies any pending SQL files in backend/migrations at startup.
     sqlx::migrate!().run(&db).await?;
+
+    // Commands: `cargo run -- <command> <args>`. With no command, start the server.
+    // Matching on a slice of `&str` lets each pattern spell out the exact arguments.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        [] => {}
+        ["make-super-admin", email] => {
+            match platform::make_super_admin(&db, email).await {
+                Ok(name) => println!("{name} <{email}> is now the super admin."),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return Ok(());
+        }
+        _ => {
+            eprintln!(
+                "usage:\n  cargo run                               start the API\n  \
+                 cargo run -- make-super-admin <email>   make that account the super admin"
+            );
+            std::process::exit(2);
+        }
+    }
 
     // Hourly clean-up of expired sessions, reset links and rate-limit rows.
     tokio::spawn(maintenance::run_hourly(db.clone()));

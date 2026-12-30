@@ -30,6 +30,12 @@ pub enum AuditAction {
     TransactionApproved,
     TransactionRejected,
     TransactionWithdrawn,
+    /// By platform staff; also in the organisation's own log.
+    OrganisationSuspended,
+    OrganisationRestored,
+    /// Platform-wide (no organisation).
+    StaffAdded,
+    StaffRemoved,
 }
 
 impl AuditAction {
@@ -50,6 +56,10 @@ impl AuditAction {
             AuditAction::TransactionApproved => "transaction_approved",
             AuditAction::TransactionRejected => "transaction_rejected",
             AuditAction::TransactionWithdrawn => "transaction_withdrawn",
+            AuditAction::OrganisationSuspended => "organisation_suspended",
+            AuditAction::OrganisationRestored => "organisation_restored",
+            AuditAction::StaffAdded => "staff_added",
+            AuditAction::StaffRemoved => "staff_removed",
         }
     }
 }
@@ -58,9 +68,12 @@ impl AuditAction {
 ///
 /// Pass the transaction that makes the change (`&mut *tx`), in tenant or system
 /// context. The actor's current email is saved with the entry.
+///
+/// `tenant_id` is `impl Into<Option<Uuid>>`: callers pass a plain `Uuid` for an
+/// organisation's entry, or `None` for a platform-wide one, without wrapping.
 pub async fn record(
     conn: &mut PgConnection,
-    tenant_id: Uuid,
+    tenant_id: impl Into<Option<Uuid>>,
     actor_id: Uuid,
     action: AuditAction,
     details: Value,
@@ -69,7 +82,7 @@ pub async fn record(
         "INSERT INTO audit_log (tenant_id, actor_id, actor_email, action, details)
          VALUES ($1, $2, (SELECT email FROM users WHERE id = $2), $3, $4)",
     )
-    .bind(tenant_id)
+    .bind(tenant_id.into())
     .bind(actor_id)
     .bind(action.as_str())
     .bind(details)
@@ -100,6 +113,10 @@ mod tests {
             TransactionApproved,
             TransactionRejected,
             TransactionWithdrawn,
+            OrganisationSuspended,
+            OrganisationRestored,
+            StaffAdded,
+            StaffRemoved,
         ] {
             let json = serde_json::to_value(action).unwrap();
             assert_eq!(json, action.as_str(), "{action:?}");

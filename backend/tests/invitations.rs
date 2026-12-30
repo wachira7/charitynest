@@ -433,11 +433,14 @@ async fn suspended_organisation_invitations_cannot_be_used(pool: PgPool) {
     )
     .await;
 
-    sqlx::query("UPDATE tenants SET suspended_at = now() WHERE id = $1::uuid")
-        .bind(&org_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE tenants SET suspended_at = now(), suspension_reason = 'Under review'
+         WHERE id = $1::uuid",
+    )
+    .bind(&org_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let bob = register(&app, "bob@example.org").await;
     assert_eq!(preview(&app, &link).await.0, StatusCode::BAD_REQUEST);
