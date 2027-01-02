@@ -26,7 +26,7 @@ Formats the Rust backend must match:
 |---|---|
 | `orgId` | the organisation's UUID as `bytes16` |
 | `period` | `uint32` YYYYMM, e.g. `202612` |
-| `recordHash` | `bytes32`, a salted hash of one transaction (fields defined with the backend) |
+| `recordHash` | `bytes32`, `keccak256(salt ++ text)`; the text is defined in `backend/src/anchoring/record.rs` |
 | leaf | `keccak256(0x00 ++ recordHash)` |
 | inner node | `keccak256(smaller ++ larger)`, the two children sorted (OpenZeppelin `MerkleProof`) |
 
@@ -48,4 +48,38 @@ forge test -vvv        # run tests (Solidity tests in test/)
 forge fmt              # format
 anvil                  # local chain on :8545
 forge bind --bindings-path ../backend/bindings   # typed Rust bindings for the backend (later)
+```
+
+## Local end-to-end test
+
+`anvil` has ready-made accounts with fake ETH. Their keys are **public**: never use them
+on a real network.
+
+```bash
+# Terminal 1: a local blockchain that remembers its state between runs
+anvil --state anvil-state.json
+
+# Terminal 2, in contracts/: deploy (accounts 2 and 1 are the owner and the publisher)
+REGISTRY_OWNER=0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC \
+REGISTRY_PUBLISHER=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
+forge script script/DeployCharityRegistry.s.sol --broadcast \
+  --rpc-url http://127.0.0.1:8545 \
+  --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+```
+
+It prints `CharityRegistry: 0x...`. Add to `backend/.env`:
+
+```bash
+CHAIN_RPC_URL=http://127.0.0.1:8545
+REGISTRY_ADDRESS=0x...
+PUBLISHER_PRIVATE_KEY=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
+```
+
+Start the backend. It seals and publishes finished months straight away, then hourly.
+Get a proof from `GET /orgs/{org_id}/transactions/{id}/proof`, and ask the contract:
+
+```bash
+cast call --rpc-url http://127.0.0.1:8545 <contract> \
+  "verify(bytes16,uint32,bytes32,bytes32[])(bool)" \
+  <org_id> <period> <record_hash> "[<proof>,<proof>]"
 ```

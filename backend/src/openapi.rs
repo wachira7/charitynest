@@ -8,8 +8,8 @@ use utoipa::{
 };
 
 use crate::routes::{
-    audit_log, auth, funders, health, invitations, members, orgs, password_reset, platform,
-    transactions,
+    anchors, audit_log, auth, funders, health, invitations, members, orgs, password_reset,
+    platform, transactions,
 };
 
 #[derive(OpenApi)]
@@ -42,6 +42,8 @@ use crate::routes::{
         transactions::withdraw_transaction,
         transactions::reverse_transaction,
         transactions::summary,
+        anchors::list_anchors,
+        anchors::transaction_proof,
         members::list_members,
         members::change_role,
         members::remove_member,
@@ -68,6 +70,7 @@ use crate::routes::{
         (name = "members", description = "Members of an organisation and their roles"),
         (name = "funders", description = "Who the organisation's money comes from"),
         (name = "transactions", description = "Money in and out, approvals and totals"),
+        (name = "anchoring", description = "Proof that the books haven't been changed"),
         (name = "invitations", description = "Inviting people to join an organisation"),
         (name = "platform", description = "CharityNest staff: organisations, suspensions, staff"),
     )
