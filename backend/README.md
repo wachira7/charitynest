@@ -66,6 +66,8 @@ cargo test --test funders         # add, edit, archive funders
 cargo test --test transactions    # record, approve, reverse, crypto, summary, overspending
 cargo test --test notifications   # emails to approvers and recorders
 cargo test --test platform        # stats, suspensions, staff, make-super-admin
+cargo test --test anchoring       # sealing months, proofs, tampering
+cargo test --test anchoring_chain # publishing to a local blockchain (needs Foundry)
 cargo test --test invitations     # invite, list, cancel, preview, accept
 cargo test --test tenancy         # Row-Level Security and privileges, straight in SQL
 cargo test --lib                  # unit tests: roles, validation
@@ -176,6 +178,26 @@ Every change above, plus invitations and member changes, adds an entry to
 (admins and treasurers) returns them newest first, 50 per page; pass the last `id` as
 `?before=` for the next page. The app role can only insert and read entries, and a
 trigger stops even the table owner from editing one.
+
+## Anchoring: proof that the books weren't changed
+
+Every hour a background task (`src/anchoring/`):
+
+1. **Seals** each finished month. Every transaction approved in it is hashed with a
+   random salt, and the hashes are combined into one fingerprint (a Merkle root).
+   A transaction belongs to the month it was *approved* in, Nairobi time, so a
+   finished month never gains entries. Sealing waits an hour after midnight.
+2. **Publishes** new fingerprints to the `CharityRegistry` contract, if
+   `CHAIN_RPC_URL`, `REGISTRY_ADDRESS` and `PUBLISHER_PRIVATE_KEY` are set. Without
+   them months are still sealed, and are published once they're set.
+
+Admins, treasurers and secretaries can read `GET /orgs/{org_id}/anchors` (sealed
+months) and `GET /orgs/{org_id}/transactions/{id}/proof`. A proof holds the exact text
+that was hashed, its salt and the sibling hashes. Anyone given it can call the
+contract's `verify`, without an account here. It reveals nothing about other
+transactions, except roughly how many there were that month.
+
+To try it on a local blockchain, see "Local end-to-end test" in `contracts/README.md`.
 
 ## Platform administration
 

@@ -2,6 +2,8 @@
 
 use std::{env, net::SocketAddr};
 
+use crate::anchoring::registry::ChainConfig;
+
 /// Settings the server needs to boot. Built by [`Config::from_env`].
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -19,6 +21,9 @@ pub struct Config {
     /// Take the client IP from `X-Forwarded-For`. Only enable behind a proxy or load
     /// balancer that sets it (e.g. AWS ALB); otherwise clients could fake their IP.
     pub trust_proxy_headers: bool,
+    /// Where to publish monthly fingerprints. `None`: months are sealed but not
+    /// published.
+    pub chain: Option<ChainConfig>,
 }
 
 /// Why the configuration could not be loaded.
@@ -33,9 +38,19 @@ pub enum ConfigError {
 impl Config {
     /// Reads configuration from the environment (and a `.env` file, if present).
     pub fn from_env() -> Result<Self, ConfigError> {
-        // `.ok()` discards the error: a missing .env file is fine in production,
-        // where variables come from the container environment instead.
-        dotenvy::dotenv().ok();
+        // A missing .env file is fine in production, where variables come from the
+        // container environment instead. A broken one isn't: every setting after the
+        // bad line would be ignored. The message leaves the line out (secrets).
+        if let Err(e) = dotenvy::dotenv()
+            && !e.not_found()
+        {
+            return Err(ConfigError::Invalid {
+                name: ".env",
+                reason: "the file has a line that can't be read; values with spaces need \
+                         quotes, e.g. MAIL_FROM=\"CharityNest <no-reply@charitynest.local>\""
+                    .into(),
+            });
+        }
 
         let database_url =
             env::var("DATABASE_URL").map_err(|_| ConfigError::Missing("DATABASE_URL"))?;
@@ -81,8 +96,42 @@ impl Config {
             mail_from,
             pwned_passwords_url,
             trust_proxy_headers,
+            chain: chain_config()?,
         })
     }
+}
+
+/// The three blockchain settings: all of them, or none.
+fn chain_config() -> Result<Option<ChainConfig>, ConfigError> {
+    let read = |name| env::var(name).ok().and_then(non_empty);
+    let (rpc_url, contract, key) = match (
+        read("CHAIN_RPC_URL"),
+        read("REGISTRY_ADDRESS"),
+        read("PUBLISHER_PRIVATE_KEY"),
+    ) {
+        (None, None, None) => return Ok(None),
+        (Some(url), Some(contract), Some(key)) => (url, contract, key),
+        _ => {
+            return Err(ConfigError::Invalid {
+                name: "CHAIN_RPC_URL",
+                reason: "set CHAIN_RPC_URL, REGISTRY_ADDRESS and PUBLISHER_PRIVATE_KEY \
+                         together, or none of them"
+                    .into(),
+            });
+        }
+    };
+    Ok(Some(ChainConfig {
+        rpc_url,
+        contract: contract.parse().map_err(|_| ConfigError::Invalid {
+            name: "REGISTRY_ADDRESS",
+            reason: "expected an address like 0x1234... (40 hex digits)".into(),
+        })?,
+        // The reason leaves the value out: this is a secret.
+        publisher: key.parse().map_err(|_| ConfigError::Invalid {
+            name: "PUBLISHER_PRIVATE_KEY",
+            reason: "expected 64 hex digits".into(),
+        })?,
+    }))
 }
 
 fn non_empty(value: String) -> Option<String> {

@@ -1,6 +1,8 @@
 use std::{net::SocketAddr, time::Duration};
 
-use charitynest_api::{app, config::Config, maintenance, routes::platform, state::AppState};
+use charitynest_api::{
+    anchoring, app, config::Config, maintenance, routes::platform, state::AppState,
+};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
@@ -51,6 +53,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Hourly clean-up of expired sessions, reset links and rate-limit rows.
     tokio::spawn(maintenance::run_hourly(db.clone()));
+    // Hourly: seal finished months and publish their fingerprints.
+    if config.chain.is_none() {
+        tracing::info!("no blockchain configured: months are sealed but not published");
+    }
+    tokio::spawn(anchoring::run_hourly(db.clone(), config.chain.clone()));
 
     let state = AppState::from_config(db, &config)?;
     if config.smtp_url.is_none() {

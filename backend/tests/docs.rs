@@ -33,6 +33,8 @@ async fn openapi_document_lists_the_endpoints() {
         "/orgs/{org_id}/transactions/{transaction_id}/withdraw",
         "/orgs/{org_id}/transactions/{transaction_id}/reverse",
         "/orgs/{org_id}/summary",
+        "/orgs/{org_id}/anchors",
+        "/orgs/{org_id}/transactions/{transaction_id}/proof",
         "/platform/stats",
         "/platform/orgs",
         "/platform/orgs/{org_id}",
